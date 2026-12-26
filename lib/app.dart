@@ -8,19 +8,54 @@ import 'widgets/widgets.dart';
 
 const _locale = Locale('pt', 'BR');
 
-class App extends ConsumerWidget {
+class App extends ConsumerStatefulWidget {
   const App({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => _app(
+  ConsumerState<App> createState() => _AppState();
+}
+
+class _AppState extends ConsumerState<App> {
+  final _observers = <NavigatorObserver>[_ClearMessages()];
+
+  @override
+  Widget build(BuildContext context) => _app(
     themeMode: ref.watch(prefsProvider.select((p) => p.themeMode)),
+    observers: _observers,
     home: const AuthGate(),
   );
+}
+
+/// A message (and its "Desfazer") belongs to the screen that showed it, so it
+/// goes away when another screen opens or closes. Sheets and dialogs do not
+/// count. To show a message on the previous screen, pop first.
+class _ClearMessages extends NavigatorObserver {
+  void _clear(Route<Object?> route) {
+    if (route is! PageRoute) return;
+    final navigator = this.navigator;
+    if (navigator == null) return;
+    ScaffoldMessenger.maybeOf(navigator.context)?.removeCurrentSnackBar();
+  }
+
+  @override
+  void didPush(Route<Object?> route, Route<Object?>? previousRoute) {
+    if (previousRoute != null) _clear(route);
+  }
+
+  @override
+  void didPop(Route<Object?> route, Route<Object?>? previousRoute) =>
+      _clear(route);
+
+  @override
+  void didReplace({Route<Object?>? newRoute, Route<Object?>? oldRoute}) {
+    if (newRoute != null) _clear(newRoute);
+  }
 }
 
 MaterialApp _app({
   required Widget home,
   ThemeMode themeMode = ThemeMode.system,
+  List<NavigatorObserver> observers = const [],
 }) => MaterialApp(
   title: 'Vamos às Compras',
   debugShowCheckedModeBanner: false,
@@ -30,6 +65,7 @@ MaterialApp _app({
   locale: _locale,
   supportedLocales: const [_locale],
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
+  navigatorObservers: observers,
   home: home,
 );
 

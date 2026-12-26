@@ -71,41 +71,33 @@ class _PantryScreenState extends ConsumerState<PantryScreen> {
               label: const Text('Novo item'),
             )
           : null,
-      body: Column(
-        children: [
-          const SyncBanner(),
-          Expanded(
-            child: !ready
-                ? failed
-                      ? EmptyState(
-                          icon: Icons.cloud_off_rounded,
-                          title: 'Não deu para abrir a despensa',
-                          message: 'Verifique a internet e tente de novo.',
-                          action: FilledButton.tonal(
-                            onPressed: () => ref.invalidate(pantryProvider),
-                            child: const Text('Tentar de novo'),
-                          ),
-                        )
-                      : const Center(
-                          child: CircularProgressIndicator.adaptive(),
-                        )
-                : isEmpty
+      // The sync banner belongs to the home, above every tab.
+      body: !ready
+          ? failed
                 ? EmptyState(
-                    icon: Icons.inventory_2_outlined,
-                    title: 'Sua despensa começa aqui',
-                    message:
-                        'Adicione o que tem em casa ou deixe a próxima '
-                        'compra preencher.',
-                    action: FilledButton.icon(
-                      onPressed: () => showPantryItemForm(context),
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('Adicionar item'),
+                    icon: Icons.cloud_off_rounded,
+                    title: 'Não deu para abrir a despensa',
+                    message: 'Verifique a internet e tente de novo.',
+                    action: FilledButton.tonal(
+                      onPressed: () => ref.invalidate(pantryProvider),
+                      child: const Text('Tentar de novo'),
                     ),
                   )
-                : _content(),
-          ),
-        ],
-      ),
+                : const Center(child: CircularProgressIndicator.adaptive())
+          : isEmpty
+          ? EmptyState(
+              icon: Icons.inventory_2_outlined,
+              title: 'Sua despensa começa aqui',
+              message:
+                  'Adicione o que tem em casa ou deixe a próxima '
+                  'compra preencher.',
+              action: FilledButton.icon(
+                onPressed: () => showPantryItemForm(context),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Adicionar item'),
+              ),
+            )
+          : _content(),
     );
   }
 

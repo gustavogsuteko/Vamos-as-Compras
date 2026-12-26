@@ -42,6 +42,9 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
   String _category = 'outros';
   String _unit = 'un';
   bool _categoryChosen = false, _unitChosen = false, _limitsEdited = false;
+
+  /// Catalog product behind the current name, for a new item.
+  CatalogProduct? _known;
   ItemPhoto? _photo;
   String? _photoFor;
   String? _nameError, _numberError, _saved;
@@ -71,6 +74,15 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
         _photoFor = _key;
       }
     }
+    _nameFocus.addListener(() {
+      if (!_nameFocus.hasFocus) _tidyName();
+    });
+    // The name may be there before the catalog finishes loading.
+    ref.listenManual(
+      catalogProvider,
+      fireImmediately: true,
+      (_, _) => setState(_followCatalog),
+    );
   }
 
   @override
@@ -105,33 +117,61 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
         : catalog?.exact(_name.text)?.emoji;
   }
 
+  /// Fills category and unit from the catalog as the name is typed, leaving
+  /// alone what the person chose. What is on screen is what gets saved.
+  void _followCatalog() {
+    if (!_isNew) return;
+    final exact = ref.read(catalogProvider).value?.exact(_name.text);
+    if (exact != null) {
+      _known = exact;
+    } else if (!_key.startsWith('${normalizeName(_known?.name ?? '')} ')) {
+      // "Arroz da vovó" is still rice; anything else starts over.
+      _known = null;
+    }
+    if (!_categoryChosen) {
+      final category = _known?.category;
+      _category = categories.containsKey(category) ? category! : 'outros';
+    }
+    if (!_unitChosen) {
+      _unit = _known?.unit ?? 'un';
+      _suggestLimits();
+    }
+  }
+
+  /// "arroz" becomes "Arroz", "cafe" becomes "Café". Not while typing, which
+  /// would fight the keyboard. A synonym keeps the person's words.
+  void _tidyName() {
+    final text = _name.text.trim();
+    if (!_isNew || text.isEmpty) return;
+    final exact = ref.read(catalogProvider).value?.exact(text);
+    final tidy = exact != null && normalizeName(exact.name) == _key
+        ? exact.name
+        : text.characters.first.toUpperCase() +
+              text.characters.skip(1).toString();
+    if (tidy != _name.text) setState(() => _name.text = tidy);
+  }
+
   void _pick(CatalogProduct p) => setState(() {
     _name.text = p.name;
     _name.selection = TextSelection.collapsed(offset: p.name.length);
-    _category = categories.containsKey(p.category) ? p.category : 'outros';
-    // Changing the unit of an existing item would change what its stock means.
-    if (_isNew) _unit = p.unit;
     _nameError = null;
-    _suggestLimits();
+    if (_isNew) {
+      _categoryChosen = _unitChosen = false;
+      _followCatalog();
+    } else {
+      // Not the unit: that would change what the current stock means.
+      _category = categories.containsKey(p.category) ? p.category : 'outros';
+    }
   });
 
   bool _save() {
+    _tidyName();
     final name = _name.text.trim();
     final duplicate = ref
         .read(pantryByIdProvider)
         .values
         .where((i) => i.id != widget.item?.id && normalizeName(i.name) == _key)
         .firstOrNull;
-    // Typed in full without tapping the suggestion: still fill what it knows.
-    final catalog = ref.read(catalogProvider).value;
-    final known = catalog?.exact(name);
-    if (known != null && _isNew) {
-      if (!_categoryChosen) _category = known.category;
-      if (!_unitChosen) {
-        _unit = known.unit;
-        _suggestLimits();
-      }
-    }
     final qty = _isNew ? parseQty(_qty.text) : 0.0;
     final min = parseQty(_min.text), target = parseQty(_target.text);
     setState(() {
@@ -160,7 +200,7 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
         qty: widget.item?.qty ?? qty!,
         minQty: min!,
         targetQty: target!,
-        emoji: _emojiFor(catalog),
+        emoji: _emojiFor(ref.read(catalogProvider).value),
         imageUrl: photo?.url,
         imageCredit: photo?.credit,
       ),
@@ -181,10 +221,8 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
       _qty.text = '1';
       _photo = null;
       _photoFor = null;
-      _category = 'outros';
-      _unit = 'un';
       _categoryChosen = _unitChosen = _limitsEdited = false;
-      _suggestLimits();
+      _followCatalog();
     });
     _nameFocus.requestFocus();
   }
@@ -221,7 +259,16 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
         itemBuilder: (_, i) => Center(
           child: ActionChip(
             key: ValueKey(options[i].id),
-            label: Text('${options[i].emoji} ${options[i].name}'),
+            // Apart from the label: on the web the emoji font arrives after the
+            // chip is measured, and the wider glyph would push the name out.
+            avatar: ExcludeSemantics(
+              child: Text(
+                options[i].emoji,
+                textScaler: TextScaler.noScaling,
+                overflow: TextOverflow.visible,
+              ),
+            ),
+            label: Text(options[i].name, overflow: TextOverflow.visible),
             onPressed: () => _pick(options[i]),
           ),
         ),
@@ -244,7 +291,10 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
           autofocus: _isNew,
           textCapitalization: TextCapitalization.sentences,
           textInputAction: TextInputAction.next,
-          onChanged: (_) => setState(() => _nameError = null),
+          onChanged: (_) => setState(() {
+            _nameError = null;
+            _followCatalog();
+          }),
           decoration: InputDecoration(
             labelText: 'Produto',
             errorText: _nameError,

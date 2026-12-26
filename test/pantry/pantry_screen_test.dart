@@ -1,9 +1,13 @@
+import 'dart:io';
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vamos_as_compras/core/catalog.dart';
 import 'package:vamos_as_compras/core/models.dart';
 import 'package:vamos_as_compras/core/repositories.dart';
 import 'package:vamos_as_compras/data/local/local_repositories.dart';
@@ -11,6 +15,7 @@ import 'package:vamos_as_compras/data/providers.dart';
 import 'package:vamos_as_compras/features/pantry/pantry.dart';
 import 'package:vamos_as_compras/features/prices/product_image_service.dart';
 import 'package:vamos_as_compras/theme/app_theme.dart';
+import 'package:vamos_as_compras/widgets/widgets.dart';
 
 const cafe = PantryItem(
   id: 'cafe',
@@ -44,6 +49,10 @@ class FakeImages extends ProductImageService {
   }
 }
 
+final catalog = Catalog.fromJson(
+  File('assets/data/catalogo.json').readAsStringSync(),
+);
+
 /// The real local repository, so the whole path down to storage is exercised.
 late HouseRepository repo;
 late LocalBackend backend;
@@ -68,6 +77,8 @@ Future<void> open(
     ProviderScope(
       overrides: [
         backendProvider.overrideWithValue(backend),
+        // The asset bundle's cache does not survive from one test to the next.
+        catalogProvider.overrideWith((ref) async => catalog),
         productImageServiceProvider.overrideWithValue(images),
       ],
       child: MaterialApp(
@@ -249,7 +260,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'banan');
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ActionChip, '🍌 Banana'));
+    await tester.tap(find.widgetWithText(ActionChip, 'Banana'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Salvar'));
     await tester.tap(find.text('Salvar'));
@@ -260,6 +271,83 @@ void main() {
       ('Banana', 'kg', 'hortifruti', '🍌'),
     );
     expect(images.searches, isEmpty);
+  });
+
+  Future<void> openNew(WidgetTester tester, String name) async {
+    await open(tester, []);
+    await tester.tap(find.text('Adicionar item'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, name);
+    await tester.pumpAndSettle();
+  }
+
+  Future<PantryItem> save(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('Salvar'));
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+    return backend.store.pantry.values.single;
+  }
+
+  testWidgets('não repete a faixa de sincronização da home', (tester) async {
+    await open(tester, [cafe]);
+    expect(find.byType(SyncBanner), findsNothing);
+  });
+
+  testWidgets('sugestões mostram o nome inteiro', (tester) async {
+    await openNew(tester, 'arr');
+    final labels = find.descendant(
+      of: find.byType(ActionChip),
+      matching: find.textContaining('Arroz'),
+    );
+    expect(labels, findsNWidgets(2));
+    for (final element in labels.evaluate()) {
+      final text = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.byWidget(element.widget),
+          matching: find.byType(RichText),
+        ),
+      );
+      // Only the bundled font in the label: no emoji to change its width.
+      expect(text.text.toPlainText(), matches(RegExp(r'^[A-Za-zÀ-ú ]+$')));
+      expect(
+        text.size.width,
+        greaterThanOrEqualTo(text.getMaxIntrinsicWidth(double.infinity)),
+      );
+    }
+  });
+
+  testWidgets('nome digitado preenche categoria e unidade ao vivo', (
+    tester,
+  ) async {
+    await openNew(tester, 'arroz');
+    expect(find.text('Mercearia'), findsOneWidget);
+    expect(find.text('kg'), findsOneWidget);
+    final item = await save(tester);
+    expect((item.name, item.category, item.unit), ('Arroz', 'mercearia', 'kg'));
+  });
+
+  testWidgets('nome que deixa de bater volta ao padrão', (tester) async {
+    await openNew(tester, 'arroz');
+    await tester.enterText(find.byType(TextField).first, 'arruela');
+    await tester.pumpAndSettle();
+    expect(find.text('Outros'), findsOneWidget);
+    expect(find.text('un'), findsOneWidget);
+    final item = await save(tester);
+    expect((item.name, item.category, item.unit), ('Arruela', 'outros', 'un'));
+  });
+
+  testWidgets('escolha da pessoa vence o catálogo', (tester) async {
+    await openNew(tester, 'xyz');
+    await tester.ensureVisible(find.text('Outros'));
+    await tester.tap(find.text('Outros'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Limpeza').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'arroz');
+    await tester.pumpAndSettle();
+    expect(find.text('Limpeza'), findsOneWidget);
+    final item = await save(tester);
+    expect((item.category, item.unit), ('limpeza', 'kg'));
   });
 
   Future<void> openEdit(WidgetTester tester) async {

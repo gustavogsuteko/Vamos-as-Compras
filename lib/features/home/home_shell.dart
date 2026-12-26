@@ -29,7 +29,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   /// Tabs are built on the first visit and kept from then on.
   final _visited = {0};
 
+  final _messengers = [
+    for (final _ in _tabs) GlobalKey<ScaffoldMessengerState>(),
+  ];
+
   void _open(int i) {
+    if (i != _index) {
+      _messengers[_index].currentState?.removeCurrentSnackBar();
+      ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _index = i;
@@ -54,7 +62,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     // Its own messenger, so messages show above the tab's
                     // bottom bar instead of over it.
                     if (_visited.contains(i))
-                      ScaffoldMessenger(child: tab)
+                      ScaffoldMessenger(key: _messengers[i], child: tab)
                     else
                       const SizedBox.shrink(),
                 ],

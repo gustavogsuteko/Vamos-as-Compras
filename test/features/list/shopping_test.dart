@@ -208,4 +208,56 @@ void main() {
       await finish(t);
     }
   });
+
+  testWidgets('messages do not follow to another screen or tab', (t) async {
+    await pumpWholeApp(t, list: [item('a', 'Vela'), item('b', 'Prego')]);
+    await t.tap(find.text('Ir às compras'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Vela'));
+    await t.pumpAndSettle(const Duration(milliseconds: 300));
+    expect(find.text('Vela no carrinho'), findsOneWidget);
+    await t.tap(key('shopping-finish'));
+    await t.pumpAndSettle();
+    expect(find.text('Fechar a compra'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+
+    // Leaving the market with a message on screen.
+    await t.tap(find.text('Prego'));
+    await t.pumpAndSettle(const Duration(milliseconds: 300));
+    expect(find.byType(SnackBar), findsOneWidget);
+    await t.tap(find.byTooltip('Voltar'));
+    await t.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+
+    // From the list to the market, and from one tab to another.
+    for (final go in [find.textContaining('Continuar a compra'), null]) {
+      await t.drag(find.text('Prego'), const Offset(-350, 0));
+      await t.pumpAndSettle(const Duration(milliseconds: 300));
+      expect(find.text('Prego saiu da lista'), findsOneWidget);
+      if (go != null) {
+        await t.tap(find.text('Desfazer'));
+        await t.pumpAndSettle();
+        await t.drag(find.text('Prego'), const Offset(-350, 0));
+        await t.pumpAndSettle(const Duration(milliseconds: 300));
+        await t.tap(go);
+        await t.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+        await t.tap(find.byTooltip('Voltar'));
+        await t.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+        await t.enterText(key('quick-add-field'), 'Prego');
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await finish(t);
+      } else {
+        await t.tap(find.text('Casa'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Lista'));
+        await t.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+      }
+    }
+  });
 }

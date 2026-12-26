@@ -9,13 +9,20 @@ import '../../widgets/widgets.dart';
 import '../pantry/pantry.dart';
 import 'item_list_view.dart';
 import 'item_sheet.dart';
+import 'keep_awake.dart';
 import 'list_logic.dart';
 import 'quick_add_bar.dart';
 import 'shopping_screen.dart';
 
-void openShopping(BuildContext context) =>
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const ShoppingScreen()));
+void openShopping(BuildContext context) {
+  // The tab has its own messenger, out of reach of the app's observer.
+  ScaffoldMessenger.of(context).removeCurrentSnackBar();
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => const KeepAwake(child: ShoppingScreen()),
+    ),
+  );
+}
 
 class ListScreen extends ConsumerWidget {
   const ListScreen({super.key});
