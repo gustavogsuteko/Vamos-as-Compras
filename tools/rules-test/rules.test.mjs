@@ -7,7 +7,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   Timestamp, arrayUnion, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs,
-  increment, runTransaction, setDoc, setLogLevel, updateDoc, writeBatch,
+  increment, runTransaction, serverTimestamp, setDoc, setLogLevel, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
 const HOUSE = 'casa1';
@@ -242,9 +242,51 @@ test('substituir compra: exige a marca e só acontece uma vez', async () => {
   await assertSucceeds(replace(ana, 'c1'));
   await assertFails(replace(bia, 'c1')); // mesmo cupom, mesmo id
   await assertFails(replace(bia, 'c2')); // mesmo cupom, outro id
+  await assertFails(replace(ana, 'c4', { replacesId: 'recusada' })); // a original não existe
   await assertFails(deleteDoc(h(ana, 'replaced', 'p0')));
   await assertFails(getDoc(h(eve, 'replaced', 'p0')));
   await assertSucceeds(replace(bia, 'c3', { replacesId: 'c1' })); // corrigir a correção
+});
+
+test('item da lista: fecha uma vez só e o fechado não muda', async () => {
+  const close = (db, id, items, over = {}) => {
+    const b = writeBatch(db);
+    b.set(h(db, 'purchases', id), purchase());
+    for (const i of items) {
+      b.set(h(db, 'list', i), { closedBy: id, closedAt: serverTimestamp(), ...over }, { merge: true });
+    }
+    return b.commit();
+  };
+  await setDoc(h(ana, 'list', 'pao'), listItem({ checked: true }));
+  await assertFails(close(eve, 'x', ['leite']));
+  await assertFails(close(ana, 'x', ['leite'], { closedAt: inHours(-24 * 40) }));
+  await assertSucceeds(close(ana, 'c1', ['leite', 'sumiu'])); // 'sumiu' foi removido antes
+  await assertFails(close(bia, 'c2', ['leite', 'pao']));
+  await assertFails(close(bia, 'c3', ['sumiu']));
+  const pao = (await getDoc(h(bia, 'list', 'pao'))).data();
+  assert.equal(pao.checked, true);
+  assert.equal(pao.closedBy, undefined);
+  await assertSucceeds(close(bia, 'c4', ['pao']));
+  await assertFails(updateDoc(h(bia, 'list', 'leite'), { checked: false }));
+  await assertFails(updateDoc(h(bia, 'list', 'leite'), { closedBy: null }));
+  await assertFails(setDoc(h(bia, 'list', 'leite'), listItem()));
+  await assertFails(deleteDoc(h(bia, 'list', 'leite')));
+  await assertFails(setDoc(h(ana, 'list', 'n'), { closedBy: 'c1', closedAt: serverTimestamp(), extra: 1 }));
+});
+
+test('item da lista: remover, desfazer e limpar os fechados há 30 dias', async () => {
+  await assertSucceeds(deleteDoc(h(ana, 'list', 'leite')));
+  await assertSucceeds(deleteDoc(h(bia, 'list', 'leite'))); // já removido
+  await assertSucceeds(setDoc(h(ana, 'list', 'leite'), listItem()));
+  await assertSucceeds(updateDoc(h(ana, 'list', 'leite'), { qty: increment(2) }));
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    for (const [id, days] of [['velho', 31], ['novo', 29]]) {
+      await setDoc(h(ctx.firestore(), 'list', id),
+        { ...listItem(), closedBy: 'p0', closedAt: inHours(-24 * days) });
+    }
+  });
+  await assertSucceeds(deleteDoc(h(ana, 'list', 'velho')));
+  await assertFails(deleteDoc(h(ana, 'list', 'novo')));
 });
 
 test('fechar compra de 150 itens em um lote; repetir não muda nada', async () => {
@@ -254,7 +296,7 @@ test('fechar compra de 150 itens em um lote; repetir não muda nada', async () =
     for (let i = 0; i < 150; i++) {
       b.set(h(db, 'pantry', `i${i}`), { qty: increment(2), backup: pantry() }, { merge: true });
       b.set(h(db, 'movements', `mensal_i${i}`), movement(uid, { delta: 2, type: 'purchase' }));
-      b.delete(h(db, 'list', `l${i}`));
+      b.set(h(db, 'list', `l${i}`), { closedBy: 'mensal', closedAt: serverTimestamp() }, { merge: true });
     }
     return b.commit();
   };

@@ -9,7 +9,8 @@ void showUndo(BuildContext context, String message, VoidCallback onUndo) {
     ..removeCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(message),
+        // Long names must not push the action off the screen.
+        content: Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
         duration: const Duration(seconds: 6),
         // With a screen reader the message waits for the person.
         persist: MediaQuery.accessibleNavigationOf(context),

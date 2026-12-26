@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vamos_as_compras/core/format.dart';
 import 'package:vamos_as_compras/features/list/quick_add_parser.dart';
 
 /// name | qty | unit | package
@@ -49,6 +50,10 @@ void main() {
     '3 em 1 lava-louças': '3 em 1 lava-louças|1|-|-',
     'cachaça 51': 'cachaça 51|1|-|-',
     '2 kg': '2 kg|1|-|-',
+    '1.000 g farinha': 'farinha|1000|g|-',
+    '1.500,5 g farinha': 'farinha|1500.5|g|-',
+    'água 1.500 ml': 'água|1|-|1500ml',
+    '0.456 kg queijo': 'queijo|0.456|kg|-',
     '12': '12|1|-|-',
     '0 leite': '0 leite|1|-|-',
     'x2': 'x2|1|-|-',
@@ -81,6 +86,25 @@ void main() {
     expect(nameKey('OVOS'), nameKey('ovo'));
     expect(nameKey('Café 500 g'), nameKey('cafe 500g'));
     expect(nameKey('leite'), isNot(nameKey('leite de coco')));
+  });
+
+  test('parseQty reads numbers the Brazilian way', () {
+    expect(
+      {
+        for (final t in [
+          '1.000', '12.345.678', '1.5', '1,5', '0.456', '0,456', //
+          '1.234,5', '1.0000', '1000', '1.23',
+        ])
+          t: parseQty(t),
+      },
+      {
+        '1.000': 1000, '12.345.678': 12345678, '1.5': 1.5, '1,5': 1.5, //
+        '0.456': .456, '0,456': .456, '1.234,5': 1234.5, '1.0000': 1,
+        '1000': 1000, '1.23': 1.23,
+      },
+    );
+    expect(parseQty('a'), isNull);
+    expect(parseQty('-1'), isNull);
   });
 
   test('packOf reads the package from a list name', () {

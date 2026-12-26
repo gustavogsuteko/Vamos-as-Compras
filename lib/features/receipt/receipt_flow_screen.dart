@@ -8,6 +8,7 @@ import '../../core/catalog.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../data/providers.dart';
+import '../list/list_logic.dart';
 import 'access_key.dart';
 import 'receipt_draft.dart';
 import 'receipt_item_sheet.dart';
@@ -18,6 +19,16 @@ import 'receipt_reconcile.dart';
 
 final _day = DateFormat('dd/MM/yyyy');
 const _button = Size(48, 48);
+
+/// What to do with an item ticked in the list that is not on the receipt.
+enum _Ticked {
+  include('Incluir sem valor'),
+  untick('Desmarcar'),
+  leave('Deixar marcado');
+
+  const _Ticked(this.label);
+  final String label;
+}
 
 enum _Step { capture, review, saved }
 
@@ -68,6 +79,9 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
   /// Pantry ids ticked in the list, absent from the receipt, that the user
   /// decided to take out of the stock. Nothing leaves without that choice.
   final _dropped = <String>{};
+
+  /// Answers by list item id, when the shopping was not closed yet.
+  final _ticked = <String, _Ticked>{};
 
   String? _fallbackId;
   Purchase? _saved;
@@ -275,15 +289,27 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
       ? null
       : _pantry.where((p) => p.id == i.pantryItemId).firstOrNull;
 
-  bool _unitDoubt(DraftItem i) {
-    final p = _pantryItem(i);
-    return _stock &&
-        !i.unitAccepted &&
-        p != null &&
-        unitsConflict(i.unit, p.unit);
+  /// Unit of the stock this line goes to; null when it does not go.
+  String? _stockUnit(DraftItem i) =>
+      _stock ? pantryUnitFor(i, _items, _pantry) : null;
+
+  bool _stockDoubt(DraftItem i) {
+    final unit = _stockUnit(i);
+    return i.qty != null && unit != null && i.stockIn(unit).needsAnswer;
   }
 
-  bool _doubtful(DraftItem i) => i.issues.isNotEmpty || _unitDoubt(i);
+  bool _doubtful(DraftItem i) => i.issues.isNotEmpty || _stockDoubt(i);
+
+  /// Only when this receipt closes the shopping itself. With a closed one
+  /// chosen, what is ticked now already belongs to the next.
+  List<ListItem> get _offReceipt =>
+      _original != null ? const [] : tickedOffReceipt(_list, _items);
+
+  Future<void> _editStock(DraftItem item, String unit) async {
+    if (await showReceiptStockDialog(context, item, unit) && mounted) {
+      setState(() {});
+    }
+  }
 
   Future<void> _edit(DraftItem item) async {
     final before = item.name;
@@ -369,6 +395,14 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
         return 'Há item sem nome. Toque nele e corrija.';
       }
       if (i.qty == null) return 'Informe a quantidade de "${i.name}".';
+      if (_stockDoubt(i)) {
+        return 'Diga quanto de "${i.name}" entra na despensa.';
+      }
+    }
+    for (final l in _offReceipt) {
+      if (_ticked[l.id] == null) {
+        return 'Diga o que fazer com "${l.name}", marcado na lista.';
+      }
     }
     for (final c in [_discount, _surcharge]) {
       if (c.text.trim().isNotEmpty && parseTypedCents(c.text) == null) {
@@ -425,6 +459,11 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
     final repo = ref.read(houseRepositoryProvider);
     final original = _original;
     final catalog = ref.read(catalogProvider).value;
+    final off = _offReceipt;
+    final included = [
+      for (final l in off)
+        if (_ticked[l.id] == _Ticked.include) l,
+    ];
     final result = buildReceiptSave(
       fallbackId: _fallbackId ??= repo.newId(),
       accessKey: _key,
@@ -441,11 +480,22 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
       newId: repo.newId,
       classify: (name) => _classify(catalog, name),
       replaces: original,
-      kept: [
-        if (original != null)
-          for (final i in reconcile(original, _items).onlyMarked)
-            if (i.pantryItemId != null && !_dropped.contains(i.pantryItemId)) i,
-      ],
+      unbilled: original != null
+          ? [
+              for (final i in reconcile(original, _items).onlyMarked)
+                if (i.pantryItemId != null &&
+                    !_dropped.contains(i.pantryItemId))
+                  i,
+            ]
+          // Same lines as closing from the list, so the stock is the same.
+          : Closing(included, ref.read(pantryProvider).value).build(
+              market: '',
+              totalCents: 0,
+              byName: '',
+              at: _date,
+              createInPantry: const {},
+            ).purchase.items,
+      unbilledListIds: [for (final l in included) l.id],
     );
     if (result.stockProducts > maxStockProducts) {
       _say('São mais de $maxStockProducts produtos diferentes para a despensa. '
@@ -459,6 +509,12 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
       newPantryItems: result.newPantryItems,
       replaces: result.replaces,
     );
+    for (final l in off) {
+      if (_ticked[l.id] == _Ticked.untick) {
+        repo.updateListItem(
+            l, l.copyWith(checked: false, checkedByName: () => null));
+      }
+    }
     setState(() {
       _saved = result.purchase;
       _step = _Step.saved;
@@ -769,6 +825,7 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
                 icon: const Icon(Icons.add),
                 label: const Text('Adicionar item'),
               ),
+              ..._tickedQuestion(),
               _title('Compra'),
               ..._purchaseFields(),
               if (original == null) ...[
@@ -838,6 +895,58 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
           ],
         ),
       ),
+    ];
+  }
+
+  List<Widget> _tickedQuestion() {
+    final off = _offReceipt;
+    // First type the items and settle which shopping this is.
+    if (off.isEmpty ||
+        _items.isEmpty ||
+        _originalGone ||
+        (!_answered && _candidates.isNotEmpty)) {
+      return const [];
+    }
+    Widget choices(String name, _Ticked? value, void Function(_Ticked) pick) =>
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final t in _Ticked.values)
+              ChoiceChip(
+                label: Text(t.label, semanticsLabel: '${t.label}: $name'),
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+                selected: value == t,
+                onSelected: (_) => setState(() => pick(t)),
+              ),
+          ],
+        );
+    final all = {for (final l in off) _ticked[l.id]};
+    return [
+      _title('Marcados na lista, mas fora do cupom'),
+      const Text('O que fazer com eles? Incluídos entram na compra sem valor. '
+          'Desmarcados voltam para a lista. Os que ficarem marcados entram na '
+          'próxima compra.'),
+      if (off.length > 1) ...[
+        const SizedBox(height: 8),
+        const Text('Para todos'),
+        choices('todos', all.length == 1 ? all.single : null, (t) {
+          for (final l in off) {
+            _ticked[l.id] = t;
+          }
+        }),
+      ],
+      for (final l in off) ...[
+        const SizedBox(height: 8),
+        Text('${l.name} · ${formatQty(l.qty, l.unit)}',
+            style: Theme.of(context).textTheme.labelLarge),
+        choices(l.name, _ticked[l.id], (t) => _ticked[l.id] = t),
+        if (_stock &&
+            _ticked[l.id] == _Ticked.include &&
+            Closing([l], ref.read(pantryProvider).value)
+                .otherMeasure
+                .isNotEmpty)
+          _doubt('Fica só no histórico: a despensa conta em outra medida'),
+      ],
     ];
   }
 
@@ -979,6 +1088,10 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
   Widget _itemTile(DraftItem item) {
     final theme = Theme.of(context);
     final pantry = _pantryItem(item);
+    final stockUnit = _stockUnit(item);
+    final stock = item.qty == null || stockUnit == null
+        ? null
+        : item.stockIn(stockUnit);
     final listed = _list.where((l) => l.id == item.listItemId).firstOrNull;
     final name = item.name.isEmpty ? 'Item sem nome' : item.name;
     final amounts = [
@@ -1012,9 +1125,11 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
                   Text('Desconto: −${formatCents(item.discountCents)}'),
                 if (listed != null) Text('Sai da lista: ${listed.name}'),
                 for (final issue in item.issues) _doubt(issue.label),
-                if (_unitDoubt(item))
-                  _doubt('A despensa conta em ${pantry!.unit} e o cupom em '
-                      '${item.unit}'),
+                if (stock != null && stock.qty == null)
+                  _doubt('A despensa conta em $stockUnit. Quanto entra?')
+                else if (stock?.packages != null)
+                  _doubt('Embalagem com várias unidades. Quanto entra na '
+                      'despensa?'),
               ],
             ),
             trailing: Text(
@@ -1038,7 +1153,29 @@ class _ReceiptFlowScreenState extends ConsumerState<ReceiptFlowScreen> {
                         : Icons.kitchen_outlined),
                     label: Text(linkLabel),
                   ),
-                if (_doubtful(item) && item.canAccept)
+                if (stock?.packages != null)
+                  for (final v in [stock!.qty!, stock.packages!])
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: _button),
+                      onPressed: () => setState(() => item
+                        ..setStock(v, stockUnit!)
+                        ..linkChosen = true),
+                      child: Text(formatQty(v, stockUnit)),
+                    )
+                else if (stock != null &&
+                    (stock.qty == null || stock.math != null))
+                  TextButton.icon(
+                    style: TextButton.styleFrom(minimumSize: _button),
+                    onPressed: () => _editStock(item, stockUnit!),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: Text(
+                      stock.math ?? 'Informar quantidade em $stockUnit',
+                      semanticsLabel: stock.math == null
+                          ? 'Informar quantidade de $name em $stockUnit'
+                          : '${stock.math} na despensa. Mudar',
+                    ),
+                  ),
+                if (item.issues.isNotEmpty && item.canAccept)
                   TextButton.icon(
                     style: TextButton.styleFrom(minimumSize: _button),
                     onPressed: () => setState(item.accept),

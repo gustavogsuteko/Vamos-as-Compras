@@ -81,4 +81,48 @@ void main() {
     expect(t.takeException(), isNull);
     await t.pumpAndSettle();
   });
+
+  testWidgets('deleting a purchase asks first and returns the stock', (
+    t,
+  ) async {
+    final store = await pumpWholeApp(
+      t,
+      list: [
+        item('a', 'Café', qty: 3, checked: true, paid: 900, pantryId: 'p'),
+      ],
+      pantry: const [PantryItem(id: 'p', name: 'Café', qty: 1)],
+    );
+    await t.tap(find.textContaining('Continuar a compra'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('shopping-finish')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('checkout-market')), 'Condor');
+    await t.tap(find.byKey(const Key('checkout-save')));
+    await t.pumpAndSettle(const Duration(seconds: 7));
+    expect(store.pantry['p']!.qty, 4);
+
+    await t.tap(find.text('Histórico'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Condor'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Excluir compra'));
+    await t.pumpAndSettle();
+    expect(
+      find.textContaining('O estoque volta ao que era antes desta compra'),
+      findsOneWidget,
+    );
+    await t.tap(find.text('Manter compra'));
+    await t.pumpAndSettle();
+    expect(store.pantry['p']!.qty, 4);
+
+    await t.tap(find.byTooltip('Excluir compra'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextButton, 'Excluir compra'));
+    await t.pumpAndSettle();
+    expect(store.pantry['p']!.qty, 1);
+    expect(find.text('Compra excluída.'), findsOneWidget);
+    expect(find.text('Condor'), findsNothing);
+    expect(find.text('Nenhuma compra ainda'), findsOneWidget);
+    await t.pumpAndSettle(const Duration(seconds: 7));
+  });
 }

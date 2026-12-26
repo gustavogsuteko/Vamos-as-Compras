@@ -77,7 +77,10 @@ class Phone {
       state = await this.call('state');
       if (check(state)) return state;
       if (Date.now() > limit) {
-        throw new Error(`${this.label}: esperando "${what}": ${JSON.stringify(state).slice(0, 1500)}`);
+        throw new Error(`${this.label}: esperando "${what}": ${JSON.stringify({ ...state,
+          pantry: state.pantry?.filter((i) => !/^i\d+$/.test(i.id)).map((i) => [i.id, i.qty]),
+          list: state.list?.map((i) => [i.id, i.qty, i.checked]),
+          movements: state.movements?.length })}`);
       }
       await new Promise((r) => setTimeout(r, 100));
     }
@@ -239,7 +242,7 @@ await scenario('5. Compra de 150 itens, todos novos, passa inteira pelas regras'
   const pantry = await server(house, 'pantry');
   assert.ok(ids.every((id) => pantry.get(id)?.qty === 2));
   assert.equal((await server(house, 'movements')).size, 165);
-  assert.ok(!(await server(house, 'list')).has('i149'));
+  assert.equal((await server(house, 'list')).get('i149').closedBy, 'mensal');
   assert.deepEqual((await a.call('state')).errors, []);
 });
 
@@ -258,7 +261,7 @@ await scenario('6. B apaga o item enquanto A, offline, fecha a compra', async ()
   assert.equal((await server(house, 'pantry')).get('arroz').qty, 4);
 });
 
-await scenario('7. A, offline, retira e edita itens que B apagou: histórico fica, item não volta, aviso claro', async () => {
+await scenario('7. A, offline, retira e edita itens que B apagou ou comprou: histórico fica, item não volta, aviso claro', async () => {
   await a.call('addList', { items: [{ id: 'sal', name: 'Sal' }] });
   await b.until('sal', (s) => line(s, 'sal'));
   await a.offline(true);
@@ -271,7 +274,7 @@ await scenario('7. A, offline, retira e edita itens que B apagou: histórico fic
   const before = (await server(house, 'movements')).size;
   await a.offline(false);
   const s = await a.until('aviso', (x) => x.errors.length > 0 && x.pending === false);
-  assert.match(s.errors.join(), /apagado em outro celular/);
+  assert.match(s.errors.join(), /compra fechada no outro celular/);
   await settle();
   for (const p of phones) await p.until('não voltou', (x) => !item(x, 'novo') && !line(x, 'sal'));
   assert.equal((await server(house, 'movements')).size, before + 1);
@@ -296,7 +299,65 @@ await scenario('8. Mesmo cupom substitui a compra nos dois celulares, offline: s
   assert.equal((await server(house, 'pantry')).get('arroz').qty, 1);
 });
 
-await scenario('9. Sair da conta e entrar de novo recupera a casa', async () => {
+await scenario('9. A fecha {suco, cha} e B, sem sinal, fecha {suco, bolo}: suco conta uma vez e bolo continua marcado', async () => {
+  const add = ['suco', 'cha', 'bolo', 'gelo'].map((id) => ({ id, name: id, checked: true, paidCents: 300 }));
+  await a.call('addList', { items: add });
+  for (const p of phones) await p.until('lista', (s) => add.every((i) => line(s, i.id)));
+  await settle();
+  const close = (p, id, ids) => p.call('closePurchase', { id, listItemIds: ids,
+    items: ids.map((i) => buy(`p-${i}`, 1, i)) });
+  await b.offline(true);
+  await b.call('removeList', { ids: ['gelo'] }); // B remove; A compra mesmo assim.
+  await close(b, 'fecha-b', ['suco', 'bolo']);
+  await b.until('local', (s) => !line(s, 'suco') && !line(s, 'bolo') && !line(s, 'gelo'));
+  await b.reopen(); // O lote recusado tem de se desfazer mesmo após reabrir.
+  await close(a, 'fecha-a', ['suco', 'cha', 'gelo']);
+  await a.synced();
+  await b.offline(false);
+  for (const p of phones) {
+    const s = await p.until('só bolo sobra', (x) => !line(x, 'suco') && !line(x, 'cha') && !line(x, 'gelo')
+      && line(x, 'bolo')?.checked && item(x, 'p-suco')?.qty === 1 && !x.purchases.includes('fecha-b'));
+    assert.equal(line(s, 'bolo').paidCents, 300);
+    assert.ok(!item(s, 'p-bolo'));
+  }
+  await close(b, 'fecha-b2', ['bolo']);
+  await a.until('bolo comprado', (s) => !line(s, 'bolo') && item(s, 'p-bolo')?.qty === 1);
+  await settle();
+  const pantry = await server(house, 'pantry');
+  assert.deepEqual(['suco', 'cha', 'bolo', 'gelo'].map((i) => pantry.get(`p-${i}`).qty), [1, 1, 1, 1]);
+});
+
+await scenario('10. Recusa com o app aberto avisa; quantidades mudadas nos dois se somam', async () => {
+  await a.call('addList', { items: [{ id: 'uva', name: 'Uva', qty: 1 }, { id: 'mel', name: 'Mel', qty: 1, checked: true }] });
+  for (const p of phones) await p.until('lista', (s) => line(s, 'uva') && line(s, 'mel'));
+  await b.offline(true);
+  await b.call('setQty', { id: 'uva', qty: 2 });
+  await b.call('closePurchase', { id: 'mel-b', items: [buy('p-mel', 1)], listItemIds: ['mel'] });
+  await a.call('setQty', { id: 'uva', qty: 3 });
+  await a.call('closePurchase', { id: 'mel-a', items: [buy('p-mel', 1)], listItemIds: ['mel'] });
+  await a.synced();
+  await b.offline(false);
+  await b.until('aviso', (s) => s.errors.some((e) => /já tinha sido fechada/.test(e)) && s.pending === false);
+  for (const p of phones) await p.until('4 uvas, 1 mel', (s) => line(s, 'uva')?.qty === 4 && item(s, 'p-mel')?.qty === 1);
+});
+
+await scenario('11. Anular a mesma compra nos dois celulares, um offline, devolve o estoque uma vez', async () => {
+  await b.offline(true);
+  for (const p of phones) await p.call('voidPurchase', { id: 'mel-a' });
+  for (const p of phones) await p.until('local', (s) => item(s, 'p-mel')?.qty === 0 && !s.purchases.includes('mel-a'));
+  await a.synced();
+  const before = (await b.call('state')).errors.length;
+  await settle();
+  for (const p of phones) await p.until('uma vez', (s) => item(s, 'p-mel')?.qty === 0 && !s.purchases.includes('mel-a'));
+  assert.equal((await b.call('state')).errors.length, before);
+  assert.equal((await server(house, 'pantry')).get('p-mel').qty, 0);
+  const [m, ...rest] = [...(await server(house, 'movements')).values()].filter((x) => x.pantryItemId === 'p-mel' && x.delta < 0);
+  assert.deepEqual([m.delta, m.type, rest.length], [-1, 'adjustment', 0]);
+  await b.call('closePurchase', { id: 'mel-a', items: [buy('p-mel', 2)] }); // Mesmo cupom, salvo de novo.
+  await a.until('salvo de novo', (s) => item(s, 'p-mel')?.qty === 2 && s.purchases.includes('mel-a+'));
+});
+
+await scenario('12. Sair da conta e entrar de novo recupera a casa', async () => {
   await a.call('signOut');
   await a.until('saiu', (s) => s.user === null);
   await a.call('signIn', { email: 'ana@exemplo.com', password: 'segredo1' });

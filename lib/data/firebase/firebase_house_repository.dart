@@ -23,6 +23,16 @@ const _backup = 'backup';
 /// which must stay visible even at zero, from the leftover of a withdrawal.
 const _revived = 'revived';
 
+/// List field with the id of the purchase that closed the item. Closed items
+/// stay stored (hidden) for a while so that the rules can refuse closing them
+/// again from a phone that had not yet heard of the first closing.
+const _closedBy = 'closedBy';
+const _closedAt = 'closedAt';
+
+/// The rules only let a closed item be erased after 30 days; the extra day
+/// covers a phone with a fast clock.
+const closedItemsKeptFor = Duration(days: 31);
+
 /// Null for the leftover of a withdrawal from an already deleted item.
 PantryItem? pantryItemFromDoc(String id, Map<String, dynamic> data) {
   final deleted = data['name'] == null;
@@ -53,6 +63,15 @@ class FirebaseHouseRepository implements HouseRepository {
 
   final _closedPurchases = <String>{};
   Map<String, PantryItem> _lastPantry = const {};
+
+  /// From the last list snapshot, except [_seenListItems], which accumulates.
+  Map<String, String> _closedItems = const {};
+  Map<String, double> _listQty = const {};
+  final _seenListItems = <String>{};
+
+  /// Quantities changed here and not yet seen in a snapshot.
+  final _qtyEdits = <String, ({double from, double to})>{};
+  bool _cleanedList = false;
 
   CollectionReference<_Json> get _pantry => _house.collection('pantry');
   CollectionReference<_Json> get _list => _house.collection('list');
@@ -92,8 +111,45 @@ class FirebaseHouseRepository implements HouseRepository {
       });
 
   @override
-  Stream<List<ListItem>> watchList() => _list.snapshots().map((snap) =>
-      sortedList(snap.docs.map((d) => ListItem.fromMap(d.id, d.data()))));
+  Stream<List<ListItem>> watchList() => _list.snapshots().map((snap) {
+        final open = <ListItem>[];
+        final closed = <String, String>{};
+        final quantities = <String, double>{};
+        for (final doc in snap.docs) {
+          final data = doc.data();
+          _seenListItems.add(doc.id);
+          if (data[_closedBy] case final String purchaseId) {
+            closed[doc.id] = purchaseId;
+            continue;
+          }
+          final item = ListItem.fromMap(doc.id, data);
+          final qty = quantities[doc.id] = roundQty(item.qty);
+          // Two phones reducing at once may end below zero.
+          open.add(item.copyWith(qty: qty > 0 ? qty : 1));
+        }
+        _closedItems = closed;
+        _listQty = quantities;
+        _qtyEdits.clear();
+        _eraseOldClosedItems(snap);
+        return sortedList(open);
+      });
+
+  void _eraseOldClosedItems(QuerySnapshot<_Json> snap) {
+    if (_cleanedList || snap.metadata.isFromCache) return;
+    _cleanedList = true;
+    final limit = DateTime.now().subtract(closedItemsKeptFor);
+    final old = snap.docs.where((d) {
+      final at = d.data()[_closedAt];
+      return at is Timestamp && at.toDate().isBefore(limit);
+    }).take(maxBatchOps);
+    if (old.isEmpty) return;
+    final batch = _db.batch();
+    for (final d in old) {
+      batch.delete(d.reference);
+    }
+    // Only housekeeping: if refused, the next session tries again.
+    batch.commit().ignore();
+  }
 
   Query<_Json> _newest(CollectionReference<_Json> c, int limit) =>
       c.orderBy('at', descending: true).limit(limit);
@@ -188,13 +244,36 @@ class FirebaseHouseRepository implements HouseRepository {
     try {
       await doc.update(data);
     } on FirebaseException catch (e) {
-      if (e.code == 'permission-denied' &&
-          await _exists(doc, Source.server) == false) {
-        throw FirebaseException(plugin: e.plugin, code: 'not-found');
+      if (e.code == 'permission-denied') {
+        final current = await _get(doc, Source.server);
+        if (current?.exists == false) {
+          throw FirebaseException(plugin: e.plugin, code: 'not-found');
+        }
+        if (current?.data()?[_closedBy] != null) {
+          throw const AppFailure(
+            'Esse item já entrou em uma compra fechada no outro celular, então '
+            'a alteração não valeu.',
+          );
+        }
       }
       rethrow;
     }
   }
+
+  /// Adding back or removing an item that the other phone has just closed is
+  /// refused, and there is nothing to tell: it was bought. These go one by one
+  /// so that such an item does not hold back the others.
+  void _sendUnlessClosed(
+          DocumentReference<_Json> item, Future<void> Function() write) =>
+      _send(() async {
+        try {
+          await write();
+        } on FirebaseException catch (e) {
+          if (e.code != 'permission-denied') rethrow;
+          final current = await _get(item, Source.server);
+          if (current?.data()?[_closedBy] == null) rethrow;
+        }
+      });
 
   void _sendInChunks<T>(List<T> items, void Function(WriteBatch, T) add) {
     for (var start = 0; start < items.length; start += maxBatchOps) {
@@ -204,11 +283,12 @@ class FirebaseHouseRepository implements HouseRepository {
     }
   }
 
-  static _Json _details(PantryItem item) => item.toMap()..remove('qty');
+  static _Json _details(PantryItem item) =>
+      withinLimits(item.toMap())..remove('qty');
 
   _Json _movement(String itemId, String name, double delta, MovementType type,
           DateTime at) =>
-      Movement(
+      withinLimits(Movement(
         id: '',
         pantryItemId: itemId,
         itemName: name,
@@ -217,13 +297,15 @@ class FirebaseHouseRepository implements HouseRepository {
         byUid: _user.uid,
         byName: _user.name,
         at: at,
-      ).toMap();
+      ).toMap());
 
   @override
   void savePantryItem(PantryItem item, {required bool isNew}) {
     final doc = _pantry.doc(item.id);
     _send(() =>
-        isNew ? doc.set(item.toMap()) : _update(doc, _details(item)));
+        isNew
+        ? doc.set(withinLimits(item.toMap()))
+        : _update(doc, _details(item)));
   }
 
   @override
@@ -248,20 +330,46 @@ class FirebaseHouseRepository implements HouseRepository {
   }
 
   @override
-  void addListItems(List<ListItem> items) => _sendInChunks(
-      items, (batch, i) => batch.set(_list.doc(i.id), i.toMap()));
+  void addListItems(List<ListItem> items) {
+    final fresh = <ListItem>[];
+    for (final item in items) {
+      if (_seenListItems.add(item.id)) {
+        fresh.add(item);
+      } else {
+        final doc = _list.doc(item.id); // Undoing a removal.
+        _sendUnlessClosed(doc, () => doc.set(withinLimits(item.toMap())));
+      }
+    }
+    _sendInChunks(fresh,
+        (batch, i) => batch.set(_list.doc(i.id), withinLimits(i.toMap())));
+  }
 
   @override
   void updateListItem(ListItem before, ListItem after) {
     final old = before.toMap();
     final changed = after.toMap()..removeWhere((k, v) => old[k] == v);
     if (changed.isEmpty) return;
-    _send(() => _update(_list.doc(after.id), changed));
+    final data = withinLimits(changed);
+    // The difference, so that both phones' changes add up. Not when the unit
+    // changed (3 kg to 2 un), nor over a stored quantity that is not shown.
+    if (changed.containsKey('qty') &&
+        !changed.containsKey('unit') &&
+        (_listQty[after.id] ?? before.qty) > 0) {
+      // A second quick tap may still carry the [before] of the first one.
+      final last = _qtyEdits[after.id];
+      final base = last != null && last.from == before.qty ? last.to : before.qty;
+      _qtyEdits[after.id] = (from: before.qty, to: after.qty);
+      data['qty'] = FieldValue.increment(roundQty(after.qty - base));
+    }
+    _send(() => _update(_list.doc(after.id), data));
   }
 
   @override
-  void removeListItems(List<String> ids) =>
-      _sendInChunks(ids, (batch, id) => batch.delete(_list.doc(id)));
+  void removeListItems(List<String> ids) {
+    for (final id in ids) {
+      _sendUnlessClosed(_list.doc(id), _list.doc(id).delete);
+    }
+  }
 
   @override
   void closePurchase(
@@ -282,17 +390,35 @@ class FirebaseHouseRepository implements HouseRepository {
     });
   }
 
-  /// Null when it could not be determined (cache miss, offline, no access).
-  Future<bool?> _exists(DocumentReference<_Json> doc, Source source) async {
+  @override
+  void voidPurchase(Purchase purchase) {
+    _closedPurchases.remove(purchase.id); // It may be saved again.
+    closePurchase(voidingPurchase(purchase, _user.name), replaces: purchase);
+  }
+
+  /// Null when it could not be read (cache miss, offline, no access).
+  Future<DocumentSnapshot<_Json>?> _get(
+      DocumentReference<_Json> doc, Source source) async {
     try {
-      return (await doc
-              .get(GetOptions(source: source))
-              .timeout(const Duration(seconds: 10)))
-          .exists;
+      return await doc
+          .get(GetOptions(source: source))
+          .timeout(const Duration(seconds: 10));
     } catch (_) {
       return null;
     }
   }
+
+  Future<bool> _exists(DocumentReference<_Json> doc, Source source) async =>
+      (await _get(doc, source))?.exists ?? false;
+
+  _Json _closing(String purchaseId) =>
+      {_closedBy: purchaseId, _closedAt: FieldValue.serverTimestamp()};
+
+  static AppFailure _alreadyClosedFailure() => AppFailure(
+        'Parte desta compra já tinha sido fechada no outro celular. Nada foi '
+        'somado de novo. Confira os itens que continuam marcados na lista e '
+        'feche a compra deles.',
+      );
 
   Future<void> _commitPurchase(
     Purchase purchase,
@@ -300,19 +426,25 @@ class FirebaseHouseRepository implements HouseRepository {
     List<String> listItemIds,
     List<PantryItem> newPantryItems,
   ) async {
+    while (await _exists(
+        _purchases.doc(voidIdOf(purchase.id)), Source.cache)) {
+      purchase = withNextId(purchase);
+    }
     final purchaseDoc = _purchases.doc(purchase.id);
     // Repeated after the app was reopened, possibly offline.
-    if (await _exists(purchaseDoc, Source.cache) == true) return;
+    if (await _exists(purchaseDoc, Source.cache)) return;
 
     final replacesId = purchase.replacesId;
     final replacedDoc = replacesId == null ? null : _replaced.doc(replacesId);
-    if (replacedDoc != null &&
-        await _exists(replacedDoc, Source.cache) == true) {
+    if (replacedDoc != null && await _exists(replacedDoc, Source.cache)) {
       throw alreadyReplacedFailure();
+    }
+    if (listItemIds.any(_closedItems.containsKey)) {
+      throw _alreadyClosedFailure();
     }
 
     final created = {for (final i in newPantryItems) i.id: i};
-    final batch = _db.batch()..set(purchaseDoc, purchase.toMap());
+    final batch = _db.batch()..set(purchaseDoc, _purchaseData(purchase));
     var ops = 1;
     if (replacedDoc != null) {
       batch.set(replacedDoc, {'purchaseId': purchase.id});
@@ -335,11 +467,11 @@ class FirebaseHouseRepository implements HouseRepository {
           else
             _backup: known != null
                 ? _details(known)
-                : {
+                : withinLimits({
                     'name': line!.name,
                     'unit': line.unit,
                     'category': line.category,
-                  },
+                  }),
           'qty': FieldValue.increment(qty),
           if (qty > 0) _revived: true,
         },
@@ -364,7 +496,8 @@ class FirebaseHouseRepository implements HouseRepository {
 
     final inBatch = listItemIds.take(maxBatchOps - ops).toList();
     for (final id in inBatch) {
-      batch.delete(_list.doc(id));
+      // Merge: also works when the other phone removed the item meanwhile.
+      batch.set(_list.doc(id), _closing(purchase.id), SetOptions(merge: true));
     }
 
     try {
@@ -373,16 +506,35 @@ class FirebaseHouseRepository implements HouseRepository {
       // Purchases can be created but never changed, so repeating one makes the
       // server refuse the whole batch: nothing was duplicated.
       if (e.code == 'permission-denied') {
-        if (await _exists(purchaseDoc, Source.server) == true) return;
+        if (await _exists(purchaseDoc, Source.server)) {
+          if (await _exists(
+              _purchases.doc(voidIdOf(purchase.id)), Source.server)) {
+            throw const AppFailure(
+              'Essa compra tinha sido anulada no outro celular. Para guardar '
+              'de novo, salve mais uma vez.',
+            );
+          }
+          return;
+        }
         if (replacedDoc != null &&
-            await _exists(replacedDoc, Source.server) == true) {
+            await _exists(replacedDoc, Source.server)) {
           throw alreadyReplacedFailure();
+        }
+        for (final id in inBatch) {
+          final item = await _get(_list.doc(id), Source.server);
+          if (item?.data()?[_closedBy] != null) throw _alreadyClosedFailure();
         }
       }
       rethrow;
     }
     // Only for huge lists, and only once the purchase itself is safe.
     _sendInChunks(listItemIds.skip(inBatch.length).toList(),
-        (b, id) => b.delete(_list.doc(id)));
+        (b, id) => b.set(
+            _list.doc(id), _closing(purchase.id), SetOptions(merge: true)));
   }
+
+  static _Json _purchaseData(Purchase purchase) => {
+        ...withinLimits(purchase.toMap()),
+        'items': [for (final i in purchase.items) withinLimits(i.toMap())],
+      };
 }

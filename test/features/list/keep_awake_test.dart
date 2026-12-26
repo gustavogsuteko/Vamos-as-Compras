@@ -72,7 +72,10 @@ void main() {
   });
 
   testWidgets('a failing plugin does not break the screen', (t) async {
-    await open(t, set: (_) async => throw MissingPluginException('sem suporte'));
+    await open(
+      t,
+      set: (_) async => throw MissingPluginException('sem suporte'),
+    );
     expect(t.takeException(), isNull);
     expect(find.text('mercado'), findsOneWidget);
   });

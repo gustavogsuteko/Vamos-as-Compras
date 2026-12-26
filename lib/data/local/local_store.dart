@@ -28,44 +28,68 @@ class LocalStore {
   final Map<String, Purchase> purchases = {};
   final Map<String, Movement> movements = {};
 
+  AppFailure? _openingFailure;
   bool _dirty = false;
   Future<void>? _writer;
 
   bool get isSaving => _writer != null;
   Stream<bool> get saving => _saving.stream;
-  Stream<AppFailure> get errors => _errors.stream;
+
+  /// Problems found while opening wait for the first listener.
+  Stream<AppFailure> get errors => Stream.multi((out) {
+        if (_openingFailure case final failure?) {
+          _openingFailure = null;
+          out.add(failure);
+        }
+        final sub = _errors.stream.listen(out.add);
+        out.onCancel = sub.cancel;
+      });
 
   static Future<LocalStore> open() async {
     final prefs = await SharedPreferences.getInstance();
     final store = LocalStore._(prefs);
     final raw = prefs.getString(storageKey);
     if (raw == null) return store;
+    var damaged = 0;
     try {
-      store._load(Map<String, Object?>.from(jsonDecode(raw) as Map));
+      damaged = store._load(Map<String, Object?>.from(jsonDecode(raw) as Map));
     } catch (_) {
+      damaged = -1;
+    }
+    if (damaged != 0) {
       // Unreadable data is set aside, never silently overwritten.
       await prefs.setString(corruptedKey, raw);
-      store._clear();
+      store._openingFailure = AppFailure(switch (damaged) {
+        -1 => 'Os dados salvos neste aparelho estavam danificados e não '
+            'puderam ser abertos. Uma cópia deles foi guardada.',
+        1 => 'Um registro salvo neste aparelho estava danificado e foi '
+            'ignorado. O restante está aqui.',
+        _ => '$damaged registros salvos neste aparelho estavam danificados e '
+            'foram ignorados. O restante está aqui.',
+      });
     }
     return store;
   }
 
-  void _clear() {
-    pantry.clear();
-    list.clear();
-    purchases.clear();
-    movements.clear();
-  }
-
-  void _load(Map<String, Object?> json) {
+  /// Loads what is readable and returns how many records were not.
+  int _load(Map<String, Object?> json) {
+    var damaged = 0;
     void section<T>(
       String key,
       Map<String, T> into,
       T Function(String id, Map<String, Object?> m) parse,
     ) {
-      final docs = Map<String, Object?>.from(json[key] as Map? ?? const {});
+      final docs = json[key];
+      if (docs is! Map) {
+        if (docs != null) damaged++;
+        return;
+      }
       docs.forEach((id, m) {
-        into[id] = parse(id, Map<String, Object?>.from(m as Map));
+        try {
+          into[id as String] = parse(id, Map<String, Object?>.from(m as Map));
+        } catch (_) {
+          damaged++;
+        }
       });
     }
 
@@ -73,8 +97,9 @@ class LocalStore {
     section('list', list, ListItem.fromMap);
     section('purchases', purchases, Purchase.fromMap);
     section('movements', movements, Movement.fromMap);
-    houseName = json['houseName'] as String? ?? houseName;
-    houseCity = json['houseCity'] as String? ?? houseCity;
+    if (json['houseName'] case final String name) houseName = name;
+    if (json['houseCity'] case final String city) houseCity = city;
+    return damaged;
   }
 
   String _encode() => jsonEncode({

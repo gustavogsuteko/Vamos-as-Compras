@@ -363,6 +363,34 @@ void main() {
     expect(find.text('Leite removido'), findsNothing);
   });
 
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('showUndo com nome comprido mantém Desfazer na tela ($scale)', (
+      tester,
+    ) async {
+      var undone = 0;
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showUndo(context, 'palavra ' * 60, () => undone++),
+            child: const Text('x'),
+          ),
+        ),
+        textScale: scale,
+        size: const Size(320, 568),
+      );
+      await tester.tap(find.text('x'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final action = tester.getRect(find.text('Desfazer'));
+      expect(action.top, greaterThan(0));
+      expect(action.bottom, lessThan(568));
+      expect(action.right, lessThan(320));
+      await tester.tap(find.text('Desfazer'));
+      expect(undone, 1);
+    });
+  }
+
   testWidgets('showAppSheet sem animação quando o sistema pede', (
     tester,
   ) async {

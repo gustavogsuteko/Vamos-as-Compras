@@ -49,14 +49,14 @@ class _SyncBannerState extends ConsumerState<SyncBanner> {
         const Duration(seconds: 2),
         () => setState(() => _sync = _Sync.waiting),
       );
-    } else if (_sync == _Sync.waiting) {
+    } else if (_sync != _Sync.quiet) {
       setState(() => _sync = _Sync.done);
       _timer?.cancel();
       _timer = Timer(
         const Duration(seconds: 2),
         () => setState(() => _sync = _Sync.quiet),
       );
-    } else if (_sync == _Sync.quiet) {
+    } else {
       _timer?.cancel();
     }
   }

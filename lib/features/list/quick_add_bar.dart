@@ -95,7 +95,7 @@ class _QuickAddBarState extends ConsumerState<QuickAddBar> {
     _done(
       ref.read(quickAdderProvider).addEntries([
         ...parseQuickAdd(pieces.take(pieces.length - 1).join('\n')),
-        typed?.copyWith(name: product.name) ?? ParsedEntry(name: product.name),
+        entryFor(product, typed),
       ]),
     );
   }

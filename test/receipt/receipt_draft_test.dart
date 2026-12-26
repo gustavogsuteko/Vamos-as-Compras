@@ -111,13 +111,6 @@ void main() {
     }
   });
 
-  test('unidades incompatíveis', () {
-    expect(unitsConflict('un', 'pct'), isFalse);
-    expect(unitsConflict('kg', 'g'), isFalse);
-    expect(unitsConflict('un', 'kg'), isTrue);
-    expect(unitsConflict('un', 'dz'), isTrue);
-  });
-
   test('linha do ML Kit vira fragmento seguindo a inclinação', () {
     final f = fragmentFromLine(TextLine(
       text: 'ARROZ',

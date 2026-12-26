@@ -21,6 +21,9 @@ typedef Draft = ({
 
   /// The unit was typed, so it cannot be reinterpreted when adding up.
   bool unitTyped,
+
+  /// Some number was typed.
+  bool hasQty,
 });
 
 /// Sold by weight: "tomate 500g" is a quantity. Elsewhere it is a package.
@@ -28,6 +31,40 @@ const _bulk = {'hortifruti', 'carnes', 'frios', 'padaria'};
 
 String _capitalized(String s) =>
     s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+/// What people count when they write a number without a unit: "6 bananas" are
+/// six bananas, "2 arroz" are two packages, "2 patinho" are two kilos.
+String _unitOfBareNumber(String category, String usual) {
+  if (category == 'hortifruti' || usual == 'dz') return 'un';
+  if (usual == 'kg' && category != 'carnes') return 'pct';
+  return usual;
+}
+
+/// What a tap on the suggestion [product] adds, keeping the quantity typed so
+/// far ("2 lei" + Leite). A package in the product's name replaces the typed
+/// one instead of repeating it.
+ParsedEntry entryFor(KnownProduct product, ParsedEntry? typed) {
+  if (typed == null) return ParsedEntry(name: product.name);
+  if (packOf(product.name) == null) return typed.copyWith(name: product.name);
+  return ParsedEntry(
+    name: product.name,
+    qty: typed.qty,
+    unit: typed.unit,
+    hasQty: typed.hasQty,
+  );
+}
+
+/// How much [d] adds to the line [i], or null when it must be another line.
+double? _sumInto(ListItem i, Draft d) {
+  final x = convertQty(d.qty, d.unit, i.unit);
+  // Two eggs would turn a dozen into "1,167 dz".
+  if (x != null) return i.unit == 'dz' && x % 1 != 0 ? null : x;
+  if (d.unitTyped) return null;
+  // "leite" again is one more of whatever is there; "2 leite" is two more
+  // packages, but never two more kilos.
+  final counted = convertQty(1, 'un', i.unit) != null;
+  return !d.hasQty || counted ? d.qty * quickStep(i.unit) : null;
+}
 
 /// Turns a typed entry into a list line, using [index] for aisle, unit and
 /// pantry link.
@@ -61,8 +98,8 @@ Draft draftFor(ParsedEntry e, ProductIndex index) {
     }
   } else if (target == null || target == 'g' || target == 'ml') {
     unit = 'un'; // A bare "presunto" is not 1 g.
-  } else if (target == 'dz' && qty >= 6) {
-    unit = 'un'; // "12 ovos" are eggs, not dozens.
+  } else if (e.hasQty) {
+    unit = _unitOfBareNumber(category, target);
   } else {
     unit = target;
   }
@@ -79,6 +116,7 @@ Draft draftFor(ParsedEntry e, ProductIndex index) {
     imageUrl: known?.imageUrl,
     pantryItemId: known?.pantryItemId,
     unitTyped: e.unit != null,
+    hasQty: e.hasQty,
   );
 }
 
@@ -152,12 +190,6 @@ class QuickAdder {
 
   AddResult? addText(String text) => addEntries(parseQuickAdd(text));
 
-  /// Adds [product] with the quantity typed so far ("2 lei" + Leite).
-  AddResult? addProduct(KnownProduct product, {ParsedEntry? typed}) =>
-      addEntries([
-        typed?.copyWith(name: product.name) ?? ParsedEntry(name: product.name),
-      ]);
-
   AddResult? addEntries(List<ParsedEntry> entries) {
     if (entries.isEmpty) return null;
     final repo = _ref.read(houseRepositoryProvider);
@@ -178,9 +210,7 @@ class QuickAdder {
         for (final o in original.values) changed[o.id]?.after ?? o,
       ]) {
         if (nameKey(i.name) != key) continue;
-        final x =
-            convertQty(d.qty, d.unit, i.unit) ??
-            (d.unitTyped ? null : d.qty * quickStep(i.unit));
+        final x = _sumInto(i, d);
         if (x == null) continue;
         // Prefer the line still to be bought.
         if (same == null || (same.checked && !i.checked)) {

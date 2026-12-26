@@ -52,7 +52,8 @@ abstract interface class HouseRepository {
 
   void addListItems(List<ListItem> items);
 
-  /// Writes only the fields that differ between [before] and [after].
+  /// Writes only the fields that differ between [before] and [after]. A new
+  /// quantity is sent as the difference, so changes on two phones add up.
   void updateListItem(ListItem before, ListItem after);
   void removeListItems(List<String> ids);
 
@@ -69,4 +70,10 @@ abstract interface class HouseRepository {
     List<PantryItem> newPantryItems = const [],
     Purchase? replaces,
   });
+
+  /// Cancels a purchase: takes its stock back as an adjustment, once even if
+  /// both phones do it, and hides it from [watchPurchases]. The same receipt
+  /// can be saved again afterwards. List items do not come back by themselves;
+  /// to return them to the list, add them with a [newId].
+  void voidPurchase(Purchase purchase);
 }

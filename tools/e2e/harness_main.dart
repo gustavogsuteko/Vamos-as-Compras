@@ -140,6 +140,18 @@ Future<Object?> _run(
           paidCents: () => (a['paidCents'] as num?)?.toInt(),
         ),
       );
+    case 'setQty':
+      final before =
+          c.read(listProvider).value!.firstWhere((i) => i.id == a['id']);
+      repo().updateListItem(
+          before, before.copyWith(qty: (a['qty']! as num).toDouble()));
+    case 'removeList':
+      repo().removeListItems([...(a['ids']! as List).cast()]);
+    case 'voidPurchase':
+      repo().voidPurchase(c
+          .read(purchasesProvider)
+          .value!
+          .firstWhere((p) => p.id == a['id']));
     case 'closePurchase':
       final replacesId = a['replacesId'] as String?;
       final items = [

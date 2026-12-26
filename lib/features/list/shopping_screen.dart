@@ -200,97 +200,108 @@ class _ShoppingTile extends ConsumerWidget {
         '${formatCents((paid / item.qty).round())} por ${item.unit}',
       if (by.isNotEmpty) by,
     ].join(' · ');
-    return Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            checked: item.checked,
-            label: [
-              item.name,
-              qty,
-              item.checked ? 'no carrinho' : 'a comprar',
-              if (by.isNotEmpty) 'marcado por $by',
-            ].join(', '),
-            onTap: () => onToggle(id),
-            excludeSemantics: true,
-            child: InkWell(
-              onTap: () => onToggle(id),
-              onLongPress: () => showItemSheet(context, ref, id),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 72),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
-                  child: Row(
+    final toggle = Semantics(
+      checked: item.checked,
+      label: [
+        item.name,
+        qty,
+        item.checked ? 'no carrinho' : 'a comprar',
+        if (by.isNotEmpty) 'marcado por $by',
+      ].join(', '),
+      onTap: () => onToggle(id),
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => onToggle(id),
+        onLongPress: () => showItemSheet(context, ref, id),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 72),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+            child: Row(
+              children: [
+                Icon(
+                  item.checked
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 32,
+                  color: item.checked ? colors.primary : colors.outline,
+                ),
+                const SizedBox(width: 12),
+                ProductAvatar(
+                  name: item.name,
+                  emoji: item.emoji,
+                  imageUrl: item.imageUrl,
+                  size: 40,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        item.checked
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 32,
-                        color: item.checked ? colors.primary : colors.outline,
-                      ),
-                      const SizedBox(width: 12),
-                      ProductAvatar(
-                        name: item.name,
-                        emoji: item.emoji,
-                        imageUrl: item.imageUrl,
-                        size: 40,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.name,
-                              style: theme.textTheme.bodyLarge!.copyWith(
-                                decoration: item.checked
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                                color: item.checked
-                                    ? colors.onSurfaceVariant
-                                    : null,
-                              ),
-                            ),
-                            if (detail.isNotEmpty)
-                              Text(detail, style: theme.textTheme.bodySmall),
-                          ],
+                      Text(
+                        item.name,
+                        style: theme.textTheme.bodyLarge!.copyWith(
+                          decoration: item.checked
+                              ? TextDecoration.lineThrough
+                              : null,
+                          color: item.checked ? colors.onSurfaceVariant : null,
                         ),
                       ),
+                      if (detail.isNotEmpty)
+                        Text(detail, style: theme.textTheme.bodySmall),
                     ],
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
-        TextButton(
-          key: ValueKey('qty:$id'),
-          onPressed: () => showItemSheet(context, ref, id),
-          style: TextButton.styleFrom(
-            minimumSize: const Size(56, 64),
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-          ),
-          child: Text(qty, semanticsLabel: 'Quantidade de ${item.name}: $qty'),
+      ),
+    );
+    final quantity = TextButton(
+      key: ValueKey('qty:$id'),
+      onPressed: () => showItemSheet(context, ref, id),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(56, 64),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+      ),
+      child: Text(qty, semanticsLabel: 'Quantidade de ${item.name}: $qty'),
+    );
+    final price = Padding(
+      padding: const EdgeInsets.only(right: 8, left: 4),
+      child: TextButton(
+        key: ValueKey('price:$id'),
+        onPressed: () => askPrice(context, ref, id),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(72, 64),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          foregroundColor: colors.secondary,
         ),
-        Padding(
-          padding: const EdgeInsets.only(right: 8, left: 4),
-          child: TextButton(
-            key: ValueKey('price:$id'),
-            onPressed: () => askPrice(context, ref, id),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(72, 64),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              foregroundColor: colors.secondary,
-            ),
-            child: Text(
-              paid == null ? r'R$ +' : formatCents(paid),
-              semanticsLabel: paid == null
-                  ? 'Informar preço de ${item.name}'
-                  : 'Preço de ${item.name}: ${formatCents(paid)}',
-            ),
-          ),
+        child: Text(
+          paid == null ? r'R$ +' : formatCents(paid),
+          semanticsLabel: paid == null
+              ? 'Informar preço de ${item.name}'
+              : 'Preço de ${item.name}: ${formatCents(paid)}',
         ),
+      ),
+    );
+
+    // With large text (or a narrow phone) the name needs the whole line.
+    final scale = MediaQuery.textScalerOf(context).scale(17) / 17;
+    if (MediaQuery.sizeOf(context).width < 320 * scale) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          toggle,
+          Wrap(alignment: WrapAlignment.end, children: [quantity, price]),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: toggle),
+        quantity,
+        price,
       ],
     );
   }

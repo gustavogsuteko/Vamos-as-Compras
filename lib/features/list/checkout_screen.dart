@@ -30,6 +30,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   /// Items the person does not want in the pantry.
   final _leftOut = <String>{};
+
+  /// How much went to stock, typed for items bought in another measure.
+  final _stockText = <String, String>{};
+  String? _stockError;
   bool _saving = false;
 
   @override
@@ -49,6 +53,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   void _save(Closing closing, int total) {
     if (_saving) return;
+    final answers = <String, double>{};
+    for (final i in closing.otherMeasure) {
+      final typed = _stockText[i.id]?.trim() ?? '';
+      if (typed.isEmpty) continue;
+      final qty = parseQty(typed);
+      if (qty == null || qty <= 0) {
+        setState(() => _stockError = i.id);
+        return;
+      }
+      answers[i.id] = qty;
+    }
     _saving = true;
     final market = _market.text.trim();
     final result = closing.build(
@@ -60,6 +75,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         for (final i in closing.unlinked)
           if (!_leftOut.contains(i.id)) i.id,
       },
+      stockAnswers: answers,
     );
     ref
         .read(houseRepositoryProvider)
@@ -203,20 +219,36 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           ],
           if (closing.otherMeasure.isNotEmpty) ...[
             section(
-              'Medida diferente da despensa',
-              'Ajuste para somar ao estoque. Sem ajuste, a compra é guardada, '
-                  'mas o estoque destes não muda.',
+              'Quanto entra na despensa?',
+              'A despensa usa outra medida para estes. Em branco, a compra é '
+                  'guardada, mas o estoque não muda.',
             ),
             for (final i in closing.otherMeasure)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(i.name),
-                subtitle: Text(
-                  'Aqui: ${formatQty(i.qty, i.unit)} · na despensa: em '
-                  '${closing.pantryOf(i)!.unit}',
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TextFormField(
+                  key: ValueKey('stock:${i.id}'),
+                  initialValue: _stockText[i.id],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    labelText:
+                        '${formatQty(i.qty, i.unit)} de ${i.name}, '
+                        'no total',
+                    suffixText: closing.pantryOf(i)!.unit,
+                    errorText: _stockError == i.id
+                        ? 'Digite um número, como 10 ou 1,5'
+                        : null,
+                  ),
+                  onChanged: (v) {
+                    _stockText[i.id] = v;
+                    if (_stockError == i.id) {
+                      setState(() => _stockError = null);
+                    }
+                  },
                 ),
-                trailing: const Icon(Icons.edit_rounded),
-                onTap: () => showItemSheet(context, ref, i.id),
               ),
           ],
           if (closing.unlinked.isNotEmpty) ...[

@@ -381,6 +381,148 @@ void main() {
     });
   });
 
+  group('embalagem × unidade da despensa', () {
+    String only(String row, String total) =>
+        'MERCADO SINTETICO\nCODIGO DESCRICAO|QTDE UN|VL UNIT|VL TOTAL\n'
+        '001 7890000000017 $row\nVALOR A PAGAR R\$|$total\n'
+        'EMISSAO 26/12/2026 10:00:00';
+
+    testWidgets('2 pacotes de 5 kg somam 10 kg, com a conta editável',
+        (tester) async {
+      repo.savePantryItem(
+          const PantryItem(id: 'arroz', name: 'Arroz', unit: 'kg'),
+          isNew: true);
+      await start(tester,
+          receipt: only('ARROZ TIO JOAO 5KG|2 UN X|25,90|51,80', '51,80'));
+      await photoAndReview(tester);
+      expect(find.text('Itens (1)'), findsOneWidget);
+      await tap(tester, '2 × 5 kg = 10 kg');
+      await tester.enterText(find.byKey(const Key('stock-qty')), '9,5');
+      await tap(tester, 'Usar');
+      expect(find.text('Entram 9,5 kg'), findsOneWidget);
+
+      // Changing the quantity drops the typed amount, now stale.
+      await tap(tester, 'ARROZ TIO JOAO 5KG');
+      await tester.enterText(find.byKey(const Key('item-qty')), '4');
+      await tester.enterText(find.byKey(const Key('item-price')), '12,95');
+      await tap(tester, 'Pronto');
+      await tap(tester, '4 × 5 kg = 20 kg');
+      await tap(tester, 'Cancelar');
+
+      await tap(tester, 'Salvar compra');
+      final i = (await now(tester, repo.watchPurchases())).single.items.single;
+      expect((i.qty, i.unit, i.totalCents), (20, 'kg', 5180));
+      expect((await now(tester, repo.watchPantry())).single.qty, 20);
+    });
+
+    testWidgets('sem tamanho: exige a quantidade antes de salvar',
+        (tester) async {
+      repo.savePantryItem(
+          const PantryItem(id: 'arroz', name: 'Arroz', unit: 'kg'),
+          isNew: true);
+      await start(tester,
+          receipt: only('ARROZ TIO JOAO|2 UN X|25,90|51,80', '51,80'));
+      await photoAndReview(tester);
+      expect(find.text('Confira este item'), findsOneWidget);
+      expect(find.text('Está certo'), findsNothing);
+      await tap(tester, 'Salvar compra');
+      expect(find.textContaining('entra na despensa.'), findsOneWidget);
+      expect(await now(tester, repo.watchPurchases()), isEmpty);
+      await tap(tester, 'Informar quantidade em kg');
+      await tester.enterText(find.byKey(const Key('stock-qty')), '10');
+      await tap(tester, 'Usar');
+      await tap(tester, 'Salvar compra');
+      expect((await now(tester, repo.watchPantry())).single.qty, 10);
+    });
+
+    testWidgets('embalagem com 12 pergunta se entram 1 ou 12', (tester) async {
+      repo.savePantryItem(const PantryItem(id: 'ovos', name: 'Ovos'),
+          isNew: true);
+      await start(tester,
+          receipt: only('OVOS BRANCOS C/12|1 UN X|10,90|10,90', '10,90'));
+      await photoAndReview(tester);
+      expect(find.text('1 un'), findsWidgets);
+      await tester.tap(find.widgetWithText(OutlinedButton, '12 un'));
+      await tester.pumpAndSettle();
+      expect(find.text('Itens (1)'), findsOneWidget);
+      await tap(tester, 'Salvar compra');
+      expect((await now(tester, repo.watchPantry())).single.qty, 12);
+    });
+  });
+
+  testWidgets('marcados fora do cupom: incluir, desmarcar ou deixar',
+      (tester) async {
+    repo.savePantryItem(const PantryItem(id: 'vela', name: 'Vela', unit: 'un'),
+        isNew: true);
+    ListItem ticked(String id, String name, {String? pantry}) => ListItem(
+        id: id,
+        name: name,
+        qty: 2,
+        checked: true,
+        checkedByName: 'Teste',
+        paidCents: 300,
+        pantryItemId: pantry,
+        createdAt: DateTime(2026));
+    repo.addListItems([
+      ticked('leite', 'Leite'),
+      ticked('vela', 'Vela', pantry: 'vela'),
+      ticked('pilha', 'Pilhas'),
+      ticked('sal', 'Sal'),
+      ListItem(id: 'mel', name: 'Mel', createdAt: DateTime(2026)),
+    ]);
+    await start(tester, receipt: oneRowReceipt);
+    await photoAndReview(tester);
+    expect(find.text('Leite · 2 un'), findsNothing);
+    expect(find.text('Mel · 1 un'), findsNothing);
+    await tap(tester, 'Salvar compra');
+    expect(find.textContaining('Diga o que fazer com'), findsOneWidget);
+    expect(await now(tester, repo.watchPurchases()), isEmpty);
+
+    // "Para todos", then one exception for each other option.
+    await tester.tap(find.text('Deixar marcado').first);
+    await tester.pumpAndSettle();
+    Future<void> choose(String label, String name) async {
+      await tester.tap(find.bySemanticsLabel('$label: $name'));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Incluir sem valor', 'Vela');
+    await choose('Desmarcar', 'Pilhas');
+    await tap(tester, 'Salvar compra');
+
+    final p = (await now(tester, repo.watchPurchases())).single;
+    final candle = p.items.last;
+    expect((candle.name, candle.qty, candle.totalCents, candle.pantryItemId),
+        ('Vela', 2, null, 'vela'));
+    expect(p.totalCents, 13000);
+    expect((await now(tester, repo.watchPantry())).single.qty, 2);
+    final left = {
+      for (final l in await now(tester, repo.watchList())) l.name: l.checked,
+    };
+    expect(left, {'Pilhas': false, 'Sal': true, 'Mel': false});
+  });
+
+  testWidgets('marcado em outra medida avisa que não entra na despensa',
+      (tester) async {
+    repo.savePantryItem(const PantryItem(id: 'sal', name: 'Sal', unit: 'kg'),
+        isNew: true);
+    repo.addListItems([
+      ListItem(
+          id: 'l',
+          name: 'Sal',
+          checked: true,
+          pantryItemId: 'sal',
+          createdAt: DateTime(2026)),
+    ]);
+    await start(tester, receipt: oneRowReceipt);
+    await photoAndReview(tester);
+    await tap(tester, 'Incluir sem valor');
+    expect(find.textContaining('Fica só no histórico'), findsOneWidget);
+    await tap(tester, 'Salvar compra');
+    expect((await now(tester, repo.watchPantry())).single.qty, 0);
+    expect(await now(tester, repo.watchList()), isEmpty);
+  });
+
   testWidgets('QR de nota já importada bloqueia', (tester) async {
     repo.closePurchase(Purchase(
       id: syntheticKey(),

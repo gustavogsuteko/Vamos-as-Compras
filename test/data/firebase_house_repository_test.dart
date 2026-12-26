@@ -1,55 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vamos_as_compras/core/models.dart';
 import 'package:vamos_as_compras/core/repositories.dart';
 import 'package:vamos_as_compras/data/firebase/firebase_house_repository.dart';
 
 import 'fixtures.dart';
-
-/// Counts batches and operations, and can refuse commits like the real rules.
-class _SpyFirestore extends FakeFirebaseFirestore {
-  final batches = <int>[];
-  FirebaseException? refuseWith;
-
-  @override
-  WriteBatch batch() => _SpyBatch(this, super.batch());
-}
-
-class _SpyBatch implements WriteBatch {
-  _SpyBatch(this._db, this._real);
-  final _SpyFirestore _db;
-  final WriteBatch _real;
-  int _ops = 0;
-
-  @override
-  void set<T>(DocumentReference<T> document, T data, [SetOptions? options]) {
-    _ops++;
-    _real.set(document, data, options);
-  }
-
-  @override
-  void update<T>(DocumentReference<T> document, T data) {
-    _ops++;
-    _real.update(document, data);
-  }
-
-  @override
-  void delete(DocumentReference document) {
-    _ops++;
-    _real.delete(document);
-  }
-
-  @override
-  Future<void> commit() async {
-    if (_db.refuseWith case final error?) throw error;
-    _db.batches.add(_ops);
-    await _real.commit();
-  }
-}
+import 'rules_firestore.dart';
 
 void main() {
-  late _SpyFirestore db;
+  late RulesFirestore db;
   late FirebaseHouseRepository ana, bia;
 
   FirebaseHouseRepository open(String uid, String name) =>
@@ -64,7 +23,7 @@ void main() {
   Future<List<PantryItem>> pantry() => ana.watchPantry().first;
 
   setUp(() {
-    db = _SpyFirestore();
+    db = RulesFirestore();
     ana = open('ana', 'Ana');
     bia = open('bia', 'Bia');
   });
@@ -280,6 +239,167 @@ void main() {
     await pumpEventQueue();
     expect(states, [false, true, false]);
     await sub.cancel();
+  });
+
+  group('item da lista só fecha uma vez', () {
+    late List<String> messages;
+    setUp(() async {
+      messages = [];
+      bia.errors.listen((e) => messages.add(e.message));
+      ana.addListItems([
+        for (final id in ['leite', 'cafe', 'pao']) listItem(id),
+      ]);
+      await pumpEventQueue();
+      for (final id in ['leite', 'pao']) {
+        bia.updateListItem(listItem(id),
+            listItem(id).copyWith(checked: true, paidCents: () => 500));
+      }
+      await pumpEventQueue();
+    });
+
+    void close(HouseRepository repo, List<String> ids) => repo.closePurchase(
+          purchaseOf([for (final id in ids) bought('p-$id', 1)],
+              id: ids.join('-')),
+          listItemIds: ids,
+        );
+
+    test('lote recusado não soma nada e mantém marcado o que só B tinha',
+        () async {
+      close(ana, ['leite', 'cafe']);
+      close(bia, ['leite', 'pao']);
+      await pumpEventQueue();
+      expect(messages, [contains('continuam marcados')]);
+      final left = (await ana.watchList().first).single;
+      expect((left.id, left.checked, left.paidCents), ('pao', true, 500));
+      expect({for (final i in await pantry()) i.id: i.qty},
+          {'p-leite': 1, 'p-cafe': 1});
+      close(bia, ['pao']);
+      await pumpEventQueue();
+      expect(await ana.watchList().first, isEmpty);
+      expect(await pantry(), hasLength(3));
+    });
+
+    test('recusa na hora quando já sabe do fechamento', () async {
+      close(ana, ['leite']);
+      await pumpEventQueue();
+      await bia.watchList().first;
+      final before = db.batches.length;
+      close(bia, ['leite', 'pao']);
+      await pumpEventQueue();
+      expect(messages, hasLength(1));
+      expect(db.batches, hasLength(before));
+    });
+
+    test('item removido pelo outro não derruba a compra', () async {
+      bia.removeListItems(['leite']);
+      await pumpEventQueue();
+      close(ana, ['leite', 'cafe']);
+      await pumpEventQueue();
+      expect(await ana.watchPurchases().first, hasLength(1));
+      expect((await ana.watchList().first).map((i) => i.id), ['pao']);
+    });
+
+    test('remover e desfazer continua funcionando', () async {
+      final all = await ana.watchList().first;
+      ana.removeListItems([for (final i in all) i.id]);
+      await pumpEventQueue();
+      expect(await ana.watchList().first, isEmpty);
+      ana.addListItems(all);
+      await pumpEventQueue();
+      expect(await ana.watchList().first, hasLength(3));
+      close(ana, ['leite']);
+      await pumpEventQueue();
+      expect(await ana.watchList().first, hasLength(2));
+    });
+
+    test('itens fechados há mais de 31 dias são apagados', () async {
+      close(ana, ['leite', 'cafe']);
+      await pumpEventQueue();
+      await docs('list').doc('leite').update({
+        'closedAt': Timestamp.fromDate(
+            DateTime.now().subtract(const Duration(days: 32))),
+      });
+      await open('ana', 'Ana').watchList().first;
+      await pumpEventQueue();
+      expect((await docs('list').get()).docs.map((d) => d.id),
+          unorderedEquals(['cafe', 'pao']));
+    });
+  });
+
+  test('quantidade na lista: soma as mudanças dos dois, com toque rápido e '
+      'troca de unidade', () async {
+    final milk = listItem('leite').copyWith(qty: 2);
+    ana.addListItems([milk]);
+    await pumpEventQueue();
+    // Second tap before the screen received the first one.
+    ana.updateListItem(milk, milk.copyWith(qty: 3));
+    ana.updateListItem(milk, milk.copyWith(qty: 4));
+    bia.updateListItem(milk, milk.copyWith(qty: 1));
+    await pumpEventQueue();
+    var now = (await ana.watchList().first).single;
+    expect(now.qty, 3);
+    ana.updateListItem(now, now.copyWith(qty: 1.5, unit: 'kg'));
+    await pumpEventQueue();
+    now = (await ana.watchList().first).single;
+    expect((now.qty, now.unit), (1.5, 'kg'));
+    // Both cut it down at once: never shown below zero, and editable again.
+    ana.updateListItem(now, now.copyWith(qty: 0.5));
+    bia.updateListItem(now, now.copyWith(qty: 0.5));
+    await pumpEventQueue();
+    now = (await ana.watchList().first).single;
+    expect(now.qty, greaterThan(0));
+    ana.updateListItem(now, now.copyWith(qty: 5));
+    await pumpEventQueue();
+    expect((await ana.watchList().first).single.qty, 5);
+  });
+
+  test('textos acima do limite das regras são cortados', () async {
+    final long = '${'a' * 199}😀${'b' * 100}';
+    ana.savePantryItem(PantryItem(id: 'p', name: long), isNew: true);
+    ana.addListItems([listItem('l', name: long), listItem('m', name: ' ')]);
+    ana.closePurchase(purchaseOf([bought('q', 1, name: long)]));
+    await pumpEventQueue();
+    final names = [
+      for (final i in await pantry()) i.name,
+      for (final i in await ana.watchList().first) i.name,
+      for (final p in await ana.watchPurchases().first) p.items.single.name,
+      for (final m in await ana.watchMovements().first) m.itemName,
+    ];
+    expect(names, hasLength(6));
+    expect(names.where((n) => n != 'Sem nome').toSet(), {'a' * 199});
+  });
+
+  test('anular devolve o estoque uma vez, some do histórico e permite salvar '
+      'o mesmo cupom de novo', () async {
+    final messages = <String>[];
+    for (final repo in [ana, bia]) {
+      repo.errors.listen((e) => messages.add(e.message));
+    }
+    ana.savePantryItem(rice, isNew: true);
+    final purchase = purchaseOf([bought('arroz', 3)]);
+    ana.closePurchase(purchase);
+    await pumpEventQueue();
+    ana.voidPurchase(purchase);
+    ana.voidPurchase(purchase);
+    bia.voidPurchase(purchase);
+    await pumpEventQueue();
+    expect(messages, isEmpty);
+    expect((await pantry()).single.qty, 2);
+    expect(await ana.watchPurchases().first, isEmpty);
+    final undone = (await ana.watchMovements().first)
+        .singleWhere((m) => m.delta < 0);
+    expect((undone.delta, undone.type), (-3, MovementType.adjustment));
+
+    for (final repo in [ana, bia, open('ana', 'Ana')]) {
+      repo.closePurchase(purchase);
+      await pumpEventQueue();
+    }
+    expect((await pantry()).single.qty, 5);
+    final again = (await ana.watchPurchases().first).single;
+    ana.voidPurchase(again);
+    await pumpEventQueue();
+    expect((await pantry()).single.qty, 2);
+    expect(await ana.watchPurchases().first, isEmpty);
   });
 
   test('compras e movimentos vêm do mais novo para o mais antigo', () async {

@@ -8,10 +8,17 @@ String formatCents(int cents) => _money.format(cents / 100);
 String formatQty(double qty, [String? unit]) =>
     unit == null ? _qty.format(qty) : '${_qty.format(qty)} $unit';
 
-/// Accepts "1,5", "1.5", "1.234,5". Returns null for anything else.
+final _thousands = RegExp(r'^[1-9]\d{0,2}(\.\d{3})+$');
+
+/// Accepts "1,5", "1.5", "1.234,5" and, as Brazilians write it, "1.000" for a
+/// thousand ("0.456" is still a fraction). Returns null for anything else.
 double? parseQty(String text) {
   var t = text.trim();
-  if (t.contains(',')) t = t.replaceAll('.', '').replaceAll(',', '.');
+  if (t.contains(',')) {
+    t = t.replaceAll('.', '').replaceAll(',', '.');
+  } else if (_thousands.hasMatch(t)) {
+    t = t.replaceAll('.', '');
+  }
   final v = double.tryParse(t);
   return v == null || !v.isFinite || v < 0 ? null : v;
 }

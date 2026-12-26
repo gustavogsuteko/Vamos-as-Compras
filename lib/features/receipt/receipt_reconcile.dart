@@ -148,10 +148,8 @@ Reconciliation reconcile(Purchase marked, List<DraftItem> receipt) {
     double? qty = 0;
     int? cents = 0;
     for (final d in found) {
-      final comparable = d.qty != null && !unitsConflict(d.unit, item.unit);
-      qty = qty == null || !comparable
-          ? null
-          : qty + toPantryUnit(d.qty!, d.unit, item.unit).$1;
+      final entry = d.stockIn(item.unit).qty;
+      qty = qty == null || entry == null ? null : qty + entry;
       cents = cents == null || d.paidCents == null
           ? null
           : cents + d.paidCents!;
@@ -168,4 +166,14 @@ Reconciliation reconcile(Purchase marked, List<DraftItem> receipt) {
     onlyMarked,
     different,
   );
+}
+
+/// Ticked in the list but on no receipt line. Used when the shopping was not
+/// closed yet: otherwise they would stay in the cart for the next one.
+List<ListItem> tickedOffReceipt(List<ListItem> list, List<DraftItem> receipt) {
+  final billed = {for (final d in receipt) d.listItemId};
+  return [
+    for (final l in list)
+      if (l.checked && !billed.contains(l.id)) l,
+  ];
 }

@@ -115,9 +115,28 @@ service cloud.firestore {
             && optionalText(data.get('pantryItemId', null), 200)
             && optionalText(data.get('imageUrl', null), 2000);
         }
-        allow read, delete: if isMember(houseId);
-        allow create, update: if isMember(houseId)
-          && validListItem(request.resource.data);
+        // `closedBy` é a compra que fechou o item. Cada item só fecha uma vez:
+        // o segundo celular tem o lote inteiro recusado. O item fechado fica
+        // guardado (escondido) por 30 dias para esta conferência.
+        function isClosed(data) {
+          return data.get('closedBy', null) != null;
+        }
+        function closesNow(data) {
+          return filled(data.closedBy, 200) && data.closedAt == request.time;
+        }
+        allow read: if isMember(houseId);
+        allow create: if isMember(houseId)
+          && ((!isClosed(request.resource.data) && validListItem(request.resource.data))
+            // Item removido no outro celular enquanto a compra era fechada.
+            || (request.resource.data.keys().hasOnly(['closedBy', 'closedAt'])
+              && closesNow(request.resource.data)));
+        allow update: if isMember(houseId)
+          && !isClosed(resource.data)
+          && validListItem(request.resource.data)
+          && (!isClosed(request.resource.data) || closesNow(request.resource.data));
+        allow delete: if isMember(houseId)
+          && (resource == null || !isClosed(resource.data)
+            || request.time > resource.data.closedAt + duration.value(30, 'd'));
       }
 
       // Histórico: só se acrescenta. Sem update/delete, repetir uma compra faz
@@ -143,7 +162,9 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['purchaseId'])
           && filled(request.resource.data.purchaseId, 200)
           && getAfter(/databases/$(database)/documents/houses/$(houseId)/purchases/$(request.resource.data.purchaseId))
-               .data.replacesId == oldId;
+               .data.replacesId == oldId
+          // Uma compra que foi recusada não pode ser estornada.
+          && exists(/databases/$(database)/documents/houses/$(houseId)/purchases/$(oldId));
       }
 
       match /purchases/{id} {

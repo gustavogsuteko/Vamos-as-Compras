@@ -156,10 +156,44 @@ void main() {
     await sub.cancel();
   });
 
+  test('anular devolve o estoque uma vez e permite salvar de novo', () async {
+    repo.savePantryItem(rice, isNew: true);
+    final purchase = purchaseOf([bought('arroz', 3)]);
+    repo.closePurchase(purchase);
+    repo.voidPurchase(purchase);
+    repo.voidPurchase(purchase);
+    await reopen();
+    expect((await repo.watchPantry().first).single.qty, 2);
+    expect(await repo.watchPurchases().first, isEmpty);
+    repo.closePurchase(purchase);
+    repo.closePurchase(purchase);
+    expect((await repo.watchPantry().first).single.qty, 5);
+    expect(await repo.watchPurchases().first, hasLength(1));
+  });
+
+  test('um registro danificado não esconde os outros e gera aviso', () async {
+    repo.savePantryItem(rice, isNew: true);
+    repo.addListItems([listItem('a')]);
+    await backend.store.flush();
+    final prefs = await SharedPreferences.getInstance();
+    final json = jsonDecode(prefs.getString(LocalStore.storageKey)!) as Map;
+    (json['pantry'] as Map)['ruim'] = {'name': 7};
+    json['movements'] = 'x';
+    final raw = jsonEncode(json);
+    await prefs.setString(LocalStore.storageKey, raw);
+    backend = await LocalBackend.open();
+    repo = backend.openHouse(localUser).repository;
+    expect((await repo.watchPantry().first).single.name, 'Arroz');
+    expect(await repo.watchList().first, hasLength(1));
+    expect((await repo.errors.first).message, contains('2 registros'));
+    expect(prefs.getString(LocalStore.corruptedKey), raw);
+  });
+
   test('dados ilegíveis são guardados à parte, não apagados', () async {
     SharedPreferences.setMockInitialValues({LocalStore.storageKey: '{oops'});
     final store = await LocalStore.open();
     expect(store.pantry, isEmpty);
+    expect((await store.errors.first).message, contains('danificados'));
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(LocalStore.corruptedKey), '{oops');
   });

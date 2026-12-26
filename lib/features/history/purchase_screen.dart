@@ -1,25 +1,70 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../core/models.dart';
+import '../../data/providers.dart';
 import '../list/list_logic.dart' show itemsLabel;
 import 'history_logic.dart';
 import 'history_screen.dart' show totalLabel;
 
-/// Everything that was bought in one trip. Purchases never change.
-class PurchaseScreen extends StatelessWidget {
+/// Everything that was bought in one trip. A purchase never changes; it can
+/// only be deleted as a whole.
+class PurchaseScreen extends ConsumerWidget {
   const PurchaseScreen(this.purchase, {super.key});
   final Purchase purchase;
 
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Excluir esta compra?'),
+        content: const Text(
+          'O estoque volta ao que era antes desta compra. Ela sai do histórico '
+          'nos celulares da casa, e os itens não voltam para a lista. Não dá '
+          'para desfazer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Manter compra'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Excluir compra'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    ref.read(houseRepositoryProvider).voidPurchase(purchase);
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    messenger.showSnackBar(const SnackBar(content: Text('Compra excluída.')));
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final p = purchase;
     final sum = p.items.fold(0, (s, i) => s + (i.totalCents ?? 0));
     final unpriced = p.items.where((i) => i.totalCents == null).length;
     final difference = p.totalCents - sum;
     return Scaffold(
-      appBar: AppBar(title: Text(p.market.isEmpty ? 'Compra' : p.market)),
+      appBar: AppBar(
+        title: Text(p.market.isEmpty ? 'Compra' : p.market),
+        actions: [
+          IconButton(
+            tooltip: 'Excluir compra',
+            icon: const Icon(Icons.delete_outline_rounded),
+            onPressed: () => _delete(context, ref),
+          ),
+        ],
+      ),
       body: ListView.builder(
         padding: const EdgeInsets.only(bottom: 32),
         itemCount: p.items.length + 1,

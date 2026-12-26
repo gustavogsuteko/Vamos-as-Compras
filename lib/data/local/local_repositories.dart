@@ -192,6 +192,9 @@ class LocalHouseRepository implements HouseRepository {
     Purchase? replaces,
   }) {
     final changes = stockChanges(purchase, replaces);
+    while (_store.purchases.containsKey(voidIdOf(purchase.id))) {
+      purchase = withNextId(purchase);
+    }
     if (_store.purchases.containsKey(purchase.id)) return;
     if (replaces != null &&
         _store.purchases.values.any((p) => p.replacesId == replaces.id)) {
@@ -229,4 +232,8 @@ class LocalHouseRepository implements HouseRepository {
       listItemIds.forEach(_store.list.remove);
     });
   }
+
+  @override
+  void voidPurchase(Purchase purchase) =>
+      closePurchase(voidingPurchase(purchase, _user.name), replaces: purchase);
 }

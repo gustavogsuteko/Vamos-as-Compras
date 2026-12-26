@@ -71,13 +71,68 @@ MovementType purchaseMovementType(double delta) =>
     delta < 0 ? MovementType.adjustment : MovementType.purchase;
 
 AppFailure alreadyReplacedFailure() => AppFailure(
-      'Essa compra já foi conferida com outro cupom. Nada foi alterado.',
+      'Essa compra já foi conferida com outro cupom ou anulada. Nada foi '
+      'alterado.',
     );
 
-/// Newest first, without the superseded ones.
+const _voidPrefix = 'anula_';
+
+/// A voided purchase is one replaced by an empty purchase that is never shown.
+/// The id depends only on the original, so both phones produce the same one.
+String voidIdOf(String purchaseId) => '$_voidPrefix$purchaseId';
+
+Purchase voidingPurchase(Purchase p, String byName) => Purchase(
+      id: voidIdOf(p.id),
+      market: p.market,
+      at: p.at,
+      items: const [],
+      totalCents: 0,
+      source: p.source,
+      byName: byName,
+      replacesId: p.id,
+    );
+
+/// Purchases are never deleted, so saving a voided receipt again needs a new
+/// id. It is derived from the old one to stay the same on both phones.
+Purchase withNextId(Purchase p) => Purchase.fromMap('${p.id}+', p.toMap());
+
+/// Limits enforced by firestore.rules. One text over them would make the
+/// server refuse the whole batch, so texts are cut before being sent.
+const _maxLength = {
+  'name': 200,
+  'itemName': 200,
+  'market': 200,
+  'category': 60,
+  'receiptKey': 60,
+  'unit': 20,
+  'addedByName': 80,
+  'checkedByName': 80,
+  'byName': 80,
+};
+
+String clip(String text, int max) {
+  if (text.length <= max) return text;
+  // Never cut an emoji in half.
+  final splits = (text.codeUnitAt(max - 1) & 0xFC00) == 0xD800;
+  return text.substring(0, splits ? max - 1 : max).trimRight();
+}
+
+Map<String, Object?> withinLimits(Map<String, Object?> doc) => doc.map((k, v) {
+      if (v is! String) return MapEntry(k, v);
+      if (k == 'name' && v.trim().isEmpty) return MapEntry(k, 'Sem nome');
+      // Half a link is useless.
+      if (k == 'imageUrl') return MapEntry(k, v.length > 2000 ? null : v);
+      final max = _maxLength[k];
+      return MapEntry(k, max == null ? v : clip(v, max));
+    });
+
+/// Newest first, without the superseded and the voided ones.
 List<Purchase> visiblePurchases(Iterable<Purchase> all, int limit) {
   final superseded = {for (final p in all) ?p.replacesId};
-  return (all.where((p) => !superseded.contains(p.id)).toList()
+  return (all
+          .where((p) =>
+              !superseded.contains(p.id) && !p.id.startsWith(_voidPrefix))
+          .toList()
         ..sort((a, b) => b.at.compareTo(a.at)))
       .take(limit)
       .toList();

@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../core/models.dart';
 import 'receipt_matcher.dart';
 import 'receipt_parser.dart';
+import 'receipt_stock.dart';
 
 const receiptUnits = ['un', 'kg', 'g', 'L', 'ml', 'pct', 'cx', 'dz'];
 
@@ -55,7 +56,8 @@ class DraftItem {
     this.totalCents,
     this.discountCents = 0,
     Set<ItemIssue> issues = const {},
-  }) : issues = {...issues};
+  })  : description = name,
+        issues = {...issues};
 
   factory DraftItem.fromParsed(int id, ParsedItem p) => DraftItem(
         id: id,
@@ -71,6 +73,9 @@ class DraftItem {
 
   final int id;
   String name;
+
+  /// As read: keeps the package size when the user shortens the name.
+  final String description;
   final String rawText;
   double? qty;
   String unit;
@@ -83,7 +88,33 @@ class DraftItem {
 
   /// Name of the pantry item to create.
   String newPantryName = '';
-  bool unitAccepted = false;
+
+  /// How much enters the pantry, typed by the user, in [_typedStockUnit].
+  double? _typedStock;
+  String? _typedStockUnit;
+
+  void setStock(double qty, String pantryUnit) {
+    _typedStock = qty;
+    _typedStockUnit = pantryUnit;
+  }
+
+  /// After a change that makes the typed amount stale.
+  void clearStock() => _typedStock = _typedStockUnit = null;
+
+  /// What this line adds to a stock counted in [pantryUnit].
+  StockEntry stockIn(String pantryUnit) {
+    if (_typedStock != null && _typedStockUnit == pantryUnit) {
+      return StockEntry(_typedStock,
+          math: 'Entram ${formatQty(_typedStock!, pantryUnit)}');
+    }
+    if (qty == null) return const StockEntry(null);
+    return stockEntry(
+      qty: qty!,
+      unit: unit,
+      pantryUnit: pantryUnit,
+      pack: receiptPackOf(name) ?? receiptPackOf(description),
+    );
+  }
 
   /// Position in the purchase being replaced, see [MatchCandidate.boughtIndex].
   int? boughtIndex;
@@ -98,7 +129,7 @@ class DraftItem {
     listItemId = m?.listItemId;
     boughtIndex = m?.boughtIndex;
     link = pantryItemId != null ? PantryLink.existing : PantryLink.none;
-    unitAccepted = false;
+    clearStock();
   }
 
   /// After an edit: what the user typed is checked, not doubted.
@@ -116,41 +147,38 @@ class DraftItem {
   }
 
   /// "Está certo": accepts every doubt that is not a missing required field.
+  /// How much enters the pantry is never accepted here, only answered.
   void accept() {
     issues = {
       if (name.trim().isEmpty) ItemIssue.missingName,
       if (qty == null) ItemIssue.missingQty,
     };
-    unitAccepted = true;
   }
 
   bool get canAccept => name.trim().isNotEmpty && qty != null;
 }
 
-enum _Kind { weight, volume, count, dozen }
+String _newNameOf(DraftItem d) => d.newPantryName.trim().isEmpty
+    ? readableName(d.name)
+    : d.newPantryName.trim();
 
-_Kind _kind(String unit) => switch (unit) {
-      'kg' || 'g' => _Kind.weight,
-      'L' || 'ml' => _Kind.volume,
-      'dz' => _Kind.dozen,
-      _ => _Kind.count,
+/// Unit of the pantry item [d] goes to; null when it goes nowhere. Lines that
+/// create the same new product follow the first one.
+String? pantryUnitFor(
+        DraftItem d, List<DraftItem> items, List<PantryItem> pantry) =>
+    switch (d.link) {
+      PantryLink.none => null,
+      PantryLink.existing =>
+        pantry.where((p) => p.id == d.pantryItemId).firstOrNull?.unit,
+      PantryLink.create => items
+          .firstWhere(
+            (o) =>
+                o.link == PantryLink.create &&
+                normalizeName(_newNameOf(o)) == normalizeName(_newNameOf(d)),
+            orElse: () => d,
+          )
+          .unit,
     };
-
-/// True when adding the receipt's quantity to the pantry would mix, say,
-/// kilos with units.
-bool unitsConflict(String receiptUnit, String pantryUnit) =>
-    _kind(receiptUnit) != _kind(pantryUnit);
-
-/// Exact conversion between kg/g and L/ml; otherwise the quantity as it is.
-(double, String) toPantryUnit(double qty, String unit, String? pantryUnit) {
-  if (pantryUnit == null || pantryUnit == unit) return (qty, unit);
-  double round(double v) => (v * 1000).roundToDouble() / 1000;
-  return switch ((unit, pantryUnit)) {
-    ('kg', 'g') || ('L', 'ml') => (round(qty * 1000), pantryUnit),
-    ('g', 'kg') || ('ml', 'L') => (round(qty / 1000), pantryUnit),
-    _ => (qty, unit),
-  };
-}
 
 class ReceiptSave {
   const ReceiptSave(this.purchase, this.newPantryItems, this.listItemIds,
@@ -173,9 +201,13 @@ String receiptPurchaseId(String? accessKey, String fallback) =>
 /// Every item must have a name and a quantity. With [addToPantry] false the
 /// items are saved without `pantryItemId`, so the stock does not change.
 ///
-/// [replaces] is the purchase closed from the list for the same shopping. Its
-/// [kept] items, absent from the receipt, are carried over with no price, so
-/// that they stay in stock without adding to the spending.
+/// A line whose amount in the pantry's unit is unknown is saved without link,
+/// as when closing from the list; the screen asks before it gets here.
+///
+/// [replaces] is the purchase closed from the list for the same shopping.
+/// [unbilled] items were ticked but are not on the receipt: they are saved with
+/// no price, entering the stock without adding to the spending.
+/// [unbilledListIds] leave the list together with them.
 ReceiptSave buildReceiptSave({
   required String fallbackId,
   required String? accessKey,
@@ -190,7 +222,8 @@ ReceiptSave buildReceiptSave({
   required String Function() newId,
   ({String category, String? emoji}) Function(String name)? classify,
   Purchase? replaces,
-  List<PurchaseItem> kept = const [],
+  List<PurchaseItem> unbilled = const [],
+  List<String> unbilledListIds = const [],
 }) {
   final pantryById = {for (final p in pantry) p.id: p};
   final listById = {for (final l in list) l.id: l};
@@ -204,9 +237,7 @@ ReceiptSave buildReceiptSave({
       target = pantryById[d.pantryItemId];
     } else if (d.link == PantryLink.create && addToPantry) {
       // Two lines of the same new product share one pantry item.
-      final name = d.newPantryName.trim().isEmpty
-          ? readableName(d.name)
-          : d.newPantryName.trim();
+      final name = _newNameOf(d);
       final kind = classify?.call(name);
       target = created.putIfAbsent(
         normalizeName(name),
@@ -221,24 +252,25 @@ ReceiptSave buildReceiptSave({
         ),
       );
     }
-    final (qty, unit) = toPantryUnit(d.qty!, d.unit, target?.unit);
+    final stock =
+        !addToPantry || target == null ? null : d.stockIn(target.unit).qty;
     purchaseItems.add(PurchaseItem(
       name: d.name.trim(),
-      qty: qty,
-      unit: unit,
+      qty: stock ?? d.qty!,
+      unit: stock == null ? d.unit : target!.unit,
       category: target?.category ?? listed?.category ?? 'outros',
       totalCents: d.paidCents,
-      pantryItemId: addToPantry ? target?.id : null,
+      pantryItemId: stock == null ? null : target!.id,
     ));
   }
 
-  for (final k in replaces == null ? const <PurchaseItem>[] : kept) {
+  for (final k in unbilled) {
     purchaseItems.add(PurchaseItem(
       name: k.name,
       qty: k.qty,
       unit: k.unit,
       category: k.category,
-      pantryItemId: k.pantryItemId,
+      pantryItemId: addToPantry ? k.pantryItemId : null,
     ));
   }
 
@@ -258,6 +290,7 @@ ReceiptSave buildReceiptSave({
     {
       for (final d in items)
         if (listById.containsKey(d.listItemId)) d.listItemId!,
+      ...unbilledListIds,
     }.toList(),
     replaces,
   );

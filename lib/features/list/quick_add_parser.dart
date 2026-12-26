@@ -96,13 +96,17 @@ List<ParsedEntry> parseQuickAdd(String text) {
   return out;
 }
 
-final _leading = RegExp(r'^(1/2|\d+(?:[.,]\d+)?)\s*([x×]\s+)?(.*)$');
+final _leading = RegExp(
+  r'^(1/2|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*([x×]\s+)?(.*)$',
+);
 final _timesAfter = RegExp(r'^(.+?)\s+[x×]\s*(\d{1,3})$', caseSensitive: false);
 final _timesBefore = RegExp(
   r'^(.+?)\s+(\d{1,3})\s*[x×]$',
   caseSensitive: false,
 );
-final _trailing = RegExp(r'^(.+?)\s+(\d+(?:[.,]\d+)?)\s*([^\s\d.,]+)\.?$');
+final _trailing = RegExp(
+  r'^(.+?)\s+(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*([^\s\d.,]+)\.?$',
+);
 final _trailingCount = RegExp(r'^(.*[^\d\s]\S*)\s+(\d{1,2})$');
 final _hasLetter = RegExp(r'\p{L}', unicode: true);
 

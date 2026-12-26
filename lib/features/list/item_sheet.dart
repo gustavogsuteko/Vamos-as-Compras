@@ -73,7 +73,12 @@ Future<void> showItemSheet(
     editItem(
       ref,
       id,
-      (now) => now.copyWith(name: name, pantryItemId: () => link),
+      (now) => now.copyWith(
+        name: name,
+        // Another name for the same product, unless it is now the name of
+        // something else in the pantry.
+        pantryItemId: () => link ?? now.pantryItemId,
+      ),
     );
   }
   switch (action) {

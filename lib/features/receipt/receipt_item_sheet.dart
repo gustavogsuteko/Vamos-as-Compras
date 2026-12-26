@@ -51,7 +51,11 @@ class _ItemSheetState extends State<_ItemSheet> {
   void _save() {
     if (!_form.currentState!.validate()) return;
     final item = widget.item;
-    if (_unit != item.unit) item.unitAccepted = false;
+    if (_unit != item.unit ||
+        parseQty(_qty.text) != item.qty ||
+        _name.text.trim() != item.name) {
+      item.clearStock();
+    }
     item
       ..name = _name.text.trim()
       ..qty = parseQty(_qty.text)
@@ -245,7 +249,8 @@ class _LinkSheetState extends State<_LinkSheet> {
       ..link = PantryLink.create
       ..linkChosen = true
       ..pantryItemId = null
-      ..newPantryName = name;
+      ..newPantryName = name
+      ..clearStock();
     Navigator.of(context).pop(true);
   }
 
@@ -330,4 +335,87 @@ class _LinkSheetState extends State<_LinkSheet> {
       ),
     );
   }
+}
+
+/// Asks how much of [item] enters a pantry counted in [unit]. True when set.
+Future<bool> showReceiptStockDialog(
+  BuildContext context,
+  DraftItem item,
+  String unit,
+) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (_) => _StockDialog(item: item, unit: unit),
+    ) ??
+    false;
+
+class _StockDialog extends StatefulWidget {
+  const _StockDialog({required this.item, required this.unit});
+  final DraftItem item;
+  final String unit;
+
+  @override
+  State<_StockDialog> createState() => _StockDialogState();
+}
+
+class _StockDialogState extends State<_StockDialog> {
+  late final _qty = TextEditingController(text: () {
+    final q = widget.item.stockIn(widget.unit).qty;
+    return q == null ? '' : formatQty(q).replaceAll('.', '');
+  }());
+  String? _error;
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final v = parseQty(_qty.text);
+    if (v == null || v <= 0) {
+      setState(() => _error = 'Informe a quantidade');
+      return;
+    }
+    // Answering is choosing: automatic matching leaves this item alone.
+    widget.item
+      ..setStock(v, widget.unit)
+      ..linkChosen = true;
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Quanto entra na despensa?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${widget.item.name}: '
+                '${formatQty(widget.item.qty!, widget.item.unit)} no cupom. '
+                'O valor pago não muda.'),
+            const SizedBox(height: 16),
+            TextField(
+              key: const Key('stock-qty'),
+              controller: _qty,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Quantidade em ${widget.unit}',
+                errorText: _error,
+              ),
+              onSubmitted: (_) => _save(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(onPressed: _save, child: const Text('Usar')),
+        ],
+      );
 }

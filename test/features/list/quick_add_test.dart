@@ -164,4 +164,55 @@ void main() {
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
   });
+
+  testWidgets('a number without unit is what people count', (t) async {
+    final store = await pumpWholeApp(t);
+    await t.enterText(
+      find.byKey(_field),
+      '6 bananas, 2 ovos, 2 arroz, 2 patinho, 3 leite, 2 presunto, '
+      'tomate, feijão preto',
+    );
+    await enter(t);
+    expect(
+      {for (final i in store.list.values) i.name: (i.qty, i.unit)},
+      {
+        'Banana': (6.0, 'un'),
+        'Ovos': (2.0, 'un'),
+        'Arroz': (2.0, 'pct'),
+        'Patinho': (2.0, 'kg'),
+        'Leite': (3.0, 'L'),
+        'Presunto': (2.0, 'un'),
+        // No number: the usual measure.
+        'Tomate': (1.0, 'kg'),
+        'Feijão preto': (1.0, 'kg'),
+      },
+    );
+    await finish(t);
+  });
+
+  testWidgets('counted fruit never adds up as kilos', (t) async {
+    final store = await pumpWholeApp(
+      t,
+      list: [
+        item('a', 'Banana', unit: 'kg'),
+        item('b', 'Ovos', unit: 'dz'),
+        item('c', 'Leite', qty: 3),
+      ],
+    );
+    await t.enterText(find.byKey(_field), '6 bananas, 2 ovos, 2 leite');
+    await enter(t);
+    await t.enterText(find.byKey(_field), 'banana');
+    await enter(t);
+    expect(store.list['a']!.qty, 2, reason: 'only the bare "banana"');
+    expect(store.list['b']!.qty, 1);
+    expect(store.list['c']!.qty, 5);
+    expect(
+      {
+        for (final i in store.list.values)
+          if (!'abc'.contains(i.id)) i.name: (i.qty, i.unit),
+      },
+      {'Banana': (6.0, 'un'), 'Ovos': (2.0, 'un')},
+    );
+    await finish(t);
+  });
 }

@@ -158,6 +158,9 @@ class Closing {
     required String byName,
     required DateTime at,
     required Set<String> createInPantry,
+
+    /// Answers for [otherMeasure]: list item id -> amount in the pantry unit.
+    Map<String, double> stockAnswers = const {},
   }) {
     final created = <PantryItem>[];
     final lines = <PurchaseItem>[];
@@ -167,7 +170,7 @@ class Closing {
       var unit = i.unit;
       String? link;
       if (p != null) {
-        final stock = stockQty(i, p.unit);
+        final stock = stockQty(i, p.unit) ?? stockAnswers[i.id];
         if (stock != null) {
           link = p.id;
           qty = stock;

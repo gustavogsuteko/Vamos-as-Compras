@@ -260,4 +260,42 @@ void main() {
       }
     }
   });
+
+  testWidgets('closing asks how much of another measure goes to stock', (
+    t,
+  ) async {
+    final store = await pumpWholeApp(
+      t,
+      list: [
+        item('a', 'Arroz', qty: 2, unit: 'pct', checked: true, pantryId: 'p'),
+        item('b', 'Banana', qty: 6, checked: true, pantryId: 'q'),
+      ],
+      pantry: const [
+        PantryItem(id: 'p', name: 'Arroz', unit: 'kg', qty: 1),
+        PantryItem(id: 'q', name: 'Banana', unit: 'kg', qty: 1),
+      ],
+    );
+    await t.tap(find.textContaining('Continuar a compra'));
+    await t.pumpAndSettle();
+    await t.tap(key('shopping-finish'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(row('stock:a'));
+    await t.pumpAndSettle();
+    expect(find.text('2 pct de Arroz, no total'), findsOneWidget);
+    await t.enterText(row('stock:a'), ',');
+    await t.tap(key('checkout-save'));
+    await t.pumpAndSettle();
+    expect(store.purchases, isEmpty);
+    expect(find.textContaining('Digite um número'), findsOneWidget);
+    await t.enterText(row('stock:a'), '10');
+    await t.tap(key('checkout-save'));
+    await finish(t);
+    expect(store.pantry['p']!.qty, 11);
+    expect(store.pantry['q']!.qty, 1, reason: 'left blank');
+    expect(store.pantry, hasLength(2));
+    expect(store.purchases.values.single.items.map((i) => (i.qty, i.unit)), [
+      (10.0, 'kg'),
+      (6.0, 'un'),
+    ]);
+  });
 }
