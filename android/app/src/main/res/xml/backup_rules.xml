@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Only the app's own data (local mode) is backed up.
+     Listing one include leaves out everything else: the Firebase login and the
+     Firestore cache, which must not be cloned to another phone. -->
+<full-backup-content>
+    <include domain="sharedpref" path="FlutterSharedPreferences.xml"/>
+</full-backup-content>
