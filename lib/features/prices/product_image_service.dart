@@ -25,11 +25,15 @@ class ProductImage {
 /// the device, and the search endpoint has a low rate limit, so it must not
 /// back an autocomplete. Nothing else about the user or the house is sent.
 ///
-/// Any failure (offline, blocked, odd answer) gives an empty result, and the
-/// product keeps its emoji.
-///
-/// NOT TESTED LIVE: the host was blocked where this was written. The tests use
-/// simulated answers, so check endpoint and field names with a real request.
+/// Checked live on 2026-12-27: the site answers part of the anonymous name
+/// searches with 503, on purpose, to hold back scrapers. So there is no
+/// automatic retry; the screen says that the site did not answer.
+/// Offline, refused by the site or an answer that could not be read. Different
+/// from an empty result, which means that no photo matches.
+class ProductImagesUnavailable implements Exception {
+  const ProductImagesUnavailable();
+}
+
 class ProductImageService {
   ProductImageService(this._client);
 
@@ -37,9 +41,7 @@ class ProductImageService {
 
   static const _userAgent = 'VamosAsCompras/0.1 (shopping list app)';
 
-  Future<ProductImage?> find(String name) async =>
-      (await search(name, limit: 1)).firstOrNull;
-
+  /// Throws [ProductImagesUnavailable].
   Future<List<ProductImage>> search(String name, {int limit = 6}) async {
     // "Mimosa (tangerina)" is searched as "Mimosa".
     final query = name.replaceAll(RegExp(r'\(.*?\)'), ' ').trim();
@@ -55,13 +57,17 @@ class ProductImageService {
               'action': 'process',
               'json': '1',
               'page_size': '24',
+              // Without it, most answers are European products.
+              'tagtype_0': 'countries',
+              'tag_contains_0': 'contains',
+              'tag_0': 'brazil',
               'fields':
                   'code,product_name,product_name_pt,image_front_small_url',
             }),
             headers: const {'User-Agent': _userAgent},
           )
           .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) return const [];
+      if (response.statusCode != 200) throw const ProductImagesUnavailable();
       final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
       final found = <ProductImage>[];
       for (final p in body['products'] as List) {
@@ -71,7 +77,7 @@ class ProductImageService {
       }
       return found;
     } catch (_) {
-      return const [];
+      throw const ProductImagesUnavailable();
     }
   }
 
@@ -79,8 +85,10 @@ class ProductImageService {
     final names = [p['product_name_pt'], p['product_name']].whereType<String>();
     // A photo of another product is worse than the emoji.
     final name = names.where((n) {
-      final normalized = normalizeName(n);
-      return words.every(normalized.contains);
+      final parts = normalizeName(n).split(RegExp(r'[^a-z0-9]+'));
+      // From the start of a word: "café" is not "Nescafé", but "banana" is
+      // "bananas".
+      return words.every((w) => parts.any((p) => p.startsWith(w)));
     }).firstOrNull;
     final url = Uri.tryParse('${p['image_front_small_url'] ?? ''}');
     if (name == null ||

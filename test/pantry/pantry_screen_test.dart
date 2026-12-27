@@ -39,13 +39,14 @@ const leite = PantryItem(
 class FakeImages extends ProductImageService {
   FakeImages(this.results)
     : super(MockClient((_) async => http.Response('', 500)));
-  final List<ProductImage> results;
+  /// Null: the site refuses to answer.
+  final List<ProductImage>? results;
   final searches = <String>[];
 
   @override
   Future<List<ProductImage>> search(String name, {int limit = 6}) async {
     searches.add(name);
-    return results;
+    return results ?? (throw const ProductImagesUnavailable());
   }
 }
 
@@ -400,6 +401,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(backend.store.pantry['cafe']!.emoji, '☕');
     expect(backend.store.pantry['cafe']!.imageUrl, isNull);
+  });
+
+  testWidgets('foto: recusa do site não é dita como "não achei"', (
+    tester,
+  ) async {
+    images = FakeImages(null);
+    await open(tester, [cafe]);
+    await openEdit(tester);
+    await tester.tap(find.text('Buscar foto'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('não respondeu agora'), findsOneWidget);
+    expect(find.textContaining('Não achei'), findsNothing);
+    expect(find.text('Buscar foto'), findsOneWidget);
   });
 
   testWidgets('500 itens: só monta as linhas visíveis', (tester) async {

@@ -99,7 +99,7 @@ Menor Preço, lojas, encartes ──> link externo ────────┘  
 
 - **`price_stats.dart`:** último, menor, mediana e variação por produto, mercado e unidade (só unidades iguais). Compara mercados sobre os mesmos itens, com preços de até 90 dias. O que falta aparece como cobertura, sem estimativa.
 - **`prices_view.dart`:** aba de preços e links externos.
-- **`product_image_service.dart`:** foto do Open Food Facts por nome, só a pedido do usuário. O nome digitado sai do aparelho. **Não testado ao vivo:** o host estava bloqueado; os testes usam respostas simuladas.
+- **`product_image_service.dart`:** foto do Open Food Facts por nome, só a pedido do usuário. O nome digitado sai do aparelho. Testado ao vivo em 27/12/2026: quando responde, traz produtos brasileiros, mas **o site recusa (503) parte das buscas por nome de quem não tem conta**, de propósito, para conter robôs. O app não insiste e avisa. A consulta por código de barras respondeu nos dois produtos testados.
 - **Próximo passo, fora desta versão:** importar o CSV do Clique Economia conforme o diagrama acima, depois de validar URL, formato e licença.
 
 ## 5. Imagens

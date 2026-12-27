@@ -31,12 +31,16 @@ class PhotoPicker extends ConsumerStatefulWidget {
 class _PhotoPickerState extends ConsumerState<PhotoPicker> {
   bool _searching = false;
   List<ProductImage>? _found;
+  bool _unavailable = false;
 
   @override
   void didUpdateWidget(PhotoPicker old) {
     super.didUpdateWidget(old);
     // Options of another product must not stay on screen.
-    if (old.name != widget.name) _found = null;
+    if (old.name != widget.name) {
+      _found = null;
+      _unavailable = false;
+    }
   }
 
   Future<void> _search() async {
@@ -44,12 +48,21 @@ class _PhotoPickerState extends ConsumerState<PhotoPicker> {
     setState(() {
       _searching = true;
       _found = null;
+      _unavailable = false;
     });
-    final found = await ref.read(productImageServiceProvider).search(name);
+    List<ProductImage>? found;
+    try {
+      found = await ref.read(productImageServiceProvider).search(name);
+    } on ProductImagesUnavailable {
+      // Shown below.
+    }
     if (!mounted) return;
     setState(() {
       _searching = false;
-      if (widget.name == name) _found = found;
+      if (widget.name == name) {
+        _found = found;
+        _unavailable = found == null;
+      }
     });
   }
 
@@ -97,6 +110,16 @@ class _PhotoPickerState extends ConsumerState<PhotoPicker> {
               'A busca envia só o nome do produto ao Open Food Facts.',
           style: theme.textTheme.bodySmall,
         ),
+        if (_unavailable)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: const Text(
+                'O site de fotos não respondeu agora. Tente mais tarde.',
+              ),
+            ),
+          ),
         if (found != null && found.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 8),

@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vamos_as_compras/features/prices/product_image_service.dart';
 
-// Simulated answers only: the real host was never reached from here.
+// Simulated answers, in the format seen on the real site.
 const photo = 'https://images.openfoodfacts.org/images/products/1/f.200.jpg';
 
 ProductImageService answering(Object? body, {int status = 200}) =>
@@ -40,13 +40,14 @@ void main() {
         );
       }),
     );
-    final image = (await service.find('Café (em pó)'))!;
+    final image = (await service.search('Café (em pó)')).single;
     expect(image.url, photo);
     expect(image.productName, 'Café Torrado');
     expect(image.credit, contains('CC BY-SA'));
     expect(image.credit, contains('/product/789'));
     expect(sent.url.host, 'world.openfoodfacts.org');
     expect(sent.url.queryParameters['search_terms'], 'Café');
+    expect(sent.url.queryParameters['tag_0'], 'brazil');
     expect(sent.headers['User-Agent'], isNot(contains('@')));
   });
 
@@ -65,21 +66,40 @@ void main() {
     ]);
   });
 
-  test('qualquer falha vira resultado vazio', () async {
-    expect(await answering('', status: 503).find('arroz'), isNull);
-    expect(await answering('<html>').find('arroz'), isNull);
-    expect(await answering({'x': 1}).find('arroz'), isNull);
-    expect(await answering([]).find('arroz'), isNull);
+  test('compara palavras desde o começo', () async {
+    final service = answering({
+      'products': [product('Nescafé Classic'), product('Cafés do Brasil')],
+    });
+    expect((await service.search('café')).map((i) => i.productName), [
+      'Cafés do Brasil',
+    ]);
+  });
+
+  test('sem foto é vazio; recusa, falha e resposta estranha avisam', () async {
+    expect(await answering({'products': []}).search('arroz'), isEmpty);
+    final unavailable = throwsA(isA<ProductImagesUnavailable>());
+    var calls = 0;
+    final refused = ProductImageService(
+      MockClient((_) async {
+        calls++;
+        return http.Response('<html>', 503);
+      }),
+    );
+    await expectLater(refused.search('arroz'), unavailable);
+    expect(calls, 1, reason: 'não insiste quando o site recusa');
+    for (final body in ['<html>', {'x': 1}, <Object>[]]) {
+      await expectLater(answering(body).search('arroz'), unavailable);
+    }
     final offline = ProductImageService(
       MockClient((_) async => throw http.ClientException('offline')),
     );
-    expect(await offline.find('arroz'), isNull);
+    await expectLater(offline.search('arroz'), unavailable);
   });
 
   test('nome vazio não faz requisição', () async {
     final service = ProductImageService(
       MockClient((_) async => fail('não deveria chamar')),
     );
-    expect(await service.find('  '), isNull);
+    expect(await service.search('  '), isEmpty);
   });
 }
