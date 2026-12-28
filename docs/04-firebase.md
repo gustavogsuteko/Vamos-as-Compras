@@ -98,7 +98,8 @@ Depois que todos da casa tiverem conta, abra **Authentication > Configurações 
 O site é o mesmo app, com a mesma conta e os mesmos dados. Só a leitura do cupom por foto fica de fora. A publicação é automática e gratuita, pelo GitHub Pages:
 
 1. No Firebase, registre o app **Web** (passo 5). Não marque "Firebase Hosting".
-2. No GitHub, abra o repositório em **Settings > Secrets and variables > Actions > Variables** e crie `FIREBASE_WEB_API_KEY`, `FIREBASE_APP_ID_WEB`, `FIREBASE_PROJECT_ID` e `FIREBASE_MESSAGING_SENDER_ID`, com os valores do app Web.
+2. No GitHub, abra o repositório em **Settings > Secrets and variables > Actions > Variables** e crie a variável `FIREBASE_WEB_ENV`, com os valores do app Web neste formato:
+   `{"FIREBASE_API_KEY":"valor","FIREBASE_PROJECT_ID":"valor","FIREBASE_MESSAGING_SENDER_ID":"valor","FIREBASE_APP_ID_WEB":"valor"}`
 3. Em **Settings > Pages > Source**, escolha **GitHub Actions**.
 4. Em **Actions > Site > Run workflow**, publique. Depois disso, cada mudança na `main` publica sozinha.
 

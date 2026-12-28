@@ -16,8 +16,8 @@ jobs:
   build:
     name: Montar o site
     # Optional: without the web app's values there is nothing to publish.
-    # The four are visible to anyone who opens the site; none is a password.
-    if: vars.FIREBASE_APP_ID_WEB != '' && github.ref == 'refs/heads/main'
+    # They are visible to anyone who opens the site; none is a password.
+    if: vars.FIREBASE_WEB_ENV != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -33,15 +33,14 @@ jobs:
       - run: flutter test
       - name: Compilar
         env:
-          FIREBASE_API_KEY: ${{ vars.FIREBASE_WEB_API_KEY }}
-          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
-          FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
-          FIREBASE_APP_ID_WEB: ${{ vars.FIREBASE_APP_ID_WEB }}
+          VALUES: ${{ vars.FIREBASE_WEB_ENV }}
           REPOSITORY: ${{ github.event.repository.name }}
         run: |
-          jq -n 'env | with_entries(select(.key | startswith("FIREBASE_")))' > "$RUNNER_TEMP/firebase.json"
-          if jq -e 'any(.[]; . == "")' "$RUNNER_TEMP/firebase.json" > /dev/null; then
-            echo "::error::Faltam valores do Firebase em Settings > Secrets and variables > Actions > Variables."
+          if ! printf '%s' "$VALUES" | jq -e '{FIREBASE_API_KEY, FIREBASE_PROJECT_ID,
+              FIREBASE_MESSAGING_SENDER_ID, FIREBASE_APP_ID_WEB}
+              | select(all(.[]; type == "string" and . != ""))' \
+              > "$RUNNER_TEMP/firebase.json"; then
+            echo "::error::A variável FIREBASE_WEB_ENV está incompleta. Veja docs/04-firebase.md, passo 10."
             exit 1
           fi
           flutter build web --release --no-web-resources-cdn \
