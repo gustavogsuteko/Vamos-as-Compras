@@ -63,6 +63,7 @@ class _Purchases extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final all = purchases.value ?? const <Purchase>[];
+    final house = ref.watch(houseProvider).value;
     if (all.isEmpty) {
       return purchases.hasError
           ? const EmptyState(
@@ -102,6 +103,7 @@ class _Purchases extends ConsumerWidget {
           );
         }
         final p = row as Purchase;
+        final author = house?.nameOf(p.byUid, p.byName) ?? p.byName;
         return ListTile(
           key: ValueKey(p.id),
           title: Text(p.market.isEmpty ? 'Mercado não informado' : p.market),
@@ -109,7 +111,7 @@ class _Purchases extends ConsumerWidget {
             [
               shortDay(p.at),
               itemsLabel(p.items.length),
-              if (p.byName.isNotEmpty) p.byName,
+              if (author.isNotEmpty) author,
               if (p.source == PurchaseSource.receipt) 'cupom',
             ].join(' · '),
           ),

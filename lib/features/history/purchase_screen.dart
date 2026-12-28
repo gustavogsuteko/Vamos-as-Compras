@@ -52,6 +52,8 @@ class PurchaseScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final p = purchase;
+    final author =
+        ref.watch(houseProvider).value?.nameOf(p.byUid, p.byName) ?? p.byName;
     final sum = p.items.fold(0, (s, i) => s + (i.totalCents ?? 0));
     final unpriced = p.items.where((i) => i.totalCents == null).length;
     final difference = p.totalCents - sum;
@@ -81,7 +83,7 @@ class PurchaseScreen extends ConsumerWidget {
                     [
                       '${p.at.day} de ${Month.of(p.at).long.toLowerCase()}',
                       itemsLabel(p.items.length),
-                      if (p.byName.isNotEmpty) 'por ${p.byName}',
+                      if (author.isNotEmpty) 'por $author',
                     ].join(' · '),
                     style: text.bodyMedium,
                   ),

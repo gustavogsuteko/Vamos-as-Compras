@@ -150,12 +150,47 @@ void main() {
     await bia.repo.joinHouse(code);
   });
 
+  test('remover, sair e cancelar convite', () async {
+    final ana = phone(), bia = phone();
+    await ana.repo.signUp('Ana', 'ana@exemplo.com', 'segredo');
+    await ana.repo.createHouse('Lar');
+    await expectLater(ana.repo.leaveHouse(), failsWith('Só você'));
+    final user = (await ana.repo.watchUser().first)!;
+    Future<House> house() async {
+      await pumpEventQueue(); // The fake's transactions do not wait.
+      return FirebaseHouseRepository(db: db, user: user).watchHouse().first;
+    }
+
+    final code = await ana.repo.createInvite();
+    expect((await house()).inviteCode, code);
+    expect((await house()).hasOpenInvite(now), isTrue);
+    expect((await house()).hasOpenInvite(now.add(inviteValidity)), isFalse);
+    await ana.repo.cancelInvite();
+    expect((await house()).inviteCode, isNull);
+
+    await bia.repo.signUp('Bia', 'bia@exemplo.com', 'segredo');
+    await bia.repo.joinHouse(await ana.repo.createInvite());
+    expect((await house()).inviteCode, isNull, reason: 'gasto ao ser usado');
+    expect((await house()).ownerId, 'ana');
+    await ana.repo.createInvite();
+    await ana.repo.removeMember('bia');
+    expect((await house()).members, {'ana': 'Ana'});
+    expect((await house()).inviteCode, isNull);
+
+    // The removed phone still has the old house in its profile.
+    await bia.repo.joinHouse(await ana.repo.createInvite());
+    expect((await house()).members, {'ana': 'Ana', 'bia': 'Bia'});
+    await ana.repo.leaveHouse();
+    expect((await ana.repo.watchUser().first)?.houseId, isNull);
+    expect((await house()).ownerId, 'bia');
+  });
+
   test('erros de login em português', () async {
     final p = phone();
     for (final (code, text) in [
       ('invalid-credential', 'incorretos'),
       ('network-request-failed', 'internet'),
-      ('email-already-in-use', 'Já existe'),
+      ('email-already-in-use', 'Se você já tem uma'),
       ('qualquer-outro', 'Tente de novo'),
     ]) {
       p.auth.failWith = code;

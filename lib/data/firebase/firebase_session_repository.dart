@@ -3,10 +3,12 @@ import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/models.dart';
 import '../../core/repositories.dart';
 import 'firebase_failures.dart';
+import 'reload_stub.dart' if (dart.library.js_interop) 'reload_web.dart';
 
 /// No I, L, O, 0 or 1: easy to dictate and to type.
 const inviteAlphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -42,6 +44,9 @@ class FirebaseSessionRepository implements SessionRepository {
   DocumentReference<Map<String, dynamic>> _userDoc(String uid) =>
       _db.collection('users').doc(uid);
 
+  DocumentReference<Map<String, dynamic>> _houseDoc(String id) =>
+      _db.collection('houses').doc(id);
+
   static String _authName(User user) {
     final name = user.displayName?.trim() ?? '';
     return name.isNotEmpty ? name : (user.email ?? '').split('@').first;
@@ -49,13 +54,15 @@ class FirebaseSessionRepository implements SessionRepository {
 
   @override
   Stream<AppUser?> watchUser() => Stream.multi((out) {
-        StreamSubscription<Object?>? profile;
+        StreamSubscription<Object?>? profile, membership;
         Timer? waiting;
 
         void stopProfile() {
           waiting?.cancel();
           profile?.cancel();
           profile = null;
+          membership?.cancel();
+          membership = null;
         }
 
         final session = _auth.authStateChanges().listen((user) {
@@ -88,6 +95,12 @@ class FirebaseSessionRepository implements SessionRepository {
               .listen((v) {
             waiting?.cancel();
             out.add(AppUser(uid: user.uid, name: v.$1, houseId: v.$2));
+            membership?.cancel();
+            membership = switch (v.$2) {
+              null => null,
+              final id => _houseDoc(id).snapshots().listen((_) {},
+                  onError: (Object _) => _forgetLostHouse(user.uid, id)),
+            };
           }, onError: (Object e) {
             waiting?.cancel();
             // Signing out closes the listener with a permission error.
@@ -104,6 +117,27 @@ class FirebaseSessionRepository implements SessionRepository {
           return session.cancel();
         };
       });
+
+  /// Someone removed from a house cannot be told by it: the server just stops
+  /// answering. Confirms that and clears the profile, which only its owner may
+  /// change, so that the app goes back to choosing a house.
+  Future<void> _forgetLostHouse(String uid, String houseId) async {
+    if (_auth.currentUser?.uid != uid) return; // Just signing out.
+    try {
+      await _houseDoc(houseId).get(const GetOptions(source: Source.server));
+      return; // Still a member.
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') return;
+    }
+    try {
+      await _db.runTransaction((tx) async {
+        final data = (await tx.get(_userDoc(uid))).data();
+        if (data?['houseId'] == houseId) {
+          tx.update(_userDoc(uid), {'houseId': null});
+        }
+      });
+    } catch (_) {} // The next start tries again.
+  }
 
   @override
   Future<void> signIn(String email, String password) async {
@@ -159,11 +193,35 @@ class FirebaseSessionRepository implements SessionRepository {
 
   @override
   Future<void> signOut() async {
+    // Whatever has not reached the cloud yet exists only in this cache.
+    final sent = kIsWeb && await _everythingSent();
     try {
       await _auth.signOut();
     } catch (e) {
       throw authFailure(e);
     }
+    if (sent) await _eraseBrowserCache();
+  }
+
+  Future<bool> _everythingSent() async {
+    try {
+      await _db.waitForPendingWrites().timeout(const Duration(seconds: 5));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// A browser may be shared, and anyone using it can read its storage. On
+  /// phones the cache is in the app's private area and stays.
+  Future<void> _eraseBrowserCache() async {
+    try {
+      await _db.terminate();
+      await _db.clearPersistence();
+    } catch (e) {
+      debugPrint('Cache: $e'); // Refused while another tab is open.
+    }
+    reloadPage();
   }
 
   User get _user =>
@@ -176,16 +234,26 @@ class FirebaseSessionRepository implements SessionRepository {
     Future<T> Function(Transaction tx) body, {
     required String denied,
   }) async {
+    // In a browser, an error thrown inside the transaction comes back wrapped
+    // by JavaScript and no longer is an AppFailure.
+    AppFailure? refusal;
     try {
-      return await _db
-          .runTransaction(body, timeout: const Duration(seconds: 15))
-          .timeout(const Duration(seconds: 20));
+      return await _db.runTransaction((tx) async {
+        refusal = null;
+        try {
+          return await body(tx);
+        } on AppFailure catch (e) {
+          refusal = e;
+          rethrow;
+        }
+      }, timeout: const Duration(seconds: 15)).timeout(
+          const Duration(seconds: 20));
     } on TimeoutException {
       throw const AppFailure(
         'A internet está lenta demais. Verifique a conexão e tente de novo.',
       );
     } catch (e) {
-      throw onlineFailure(e, denied: denied);
+      throw onlineFailure(refusal ?? e, denied: denied);
     }
   }
 
@@ -223,15 +291,64 @@ class FirebaseSessionRepository implements SessionRepository {
       while ((await tx.get(_db.collection('invites').doc(code))).exists) {
         code = generateInviteCode();
       }
+      final until = Timestamp.fromDate(_now().add(inviteValidity));
       tx.set(_db.collection('invites').doc(code), {
         'houseId': houseId,
         'createdBy': user.uid,
-        'expiresAt': Timestamp.fromDate(_now().add(inviteValidity)),
+        'expiresAt': until,
       });
+      tx.update(
+          _houseDoc(houseId), {'inviteCode': code, 'inviteUntil': until});
       return code;
     },
         denied: 'O convite foi recusado. Confira se a data e a hora do celular '
             'estão no automático.');
+  }
+
+  static const _noInvite = {'inviteCode': null, 'inviteUntil': null};
+  static const _houseDenied =
+      'O Firebase recusou a mudança. Confira se você ainda faz parte da casa.';
+
+  /// The house in the profile of whoever is signed in.
+  Future<String> _myHouse(Transaction tx) async {
+    final profile = (await tx.get(_userDoc(_user.uid))).data();
+    return profile?['houseId'] as String? ??
+        (throw const AppFailure('Você não está em nenhuma casa.'));
+  }
+
+  @override
+  Future<void> cancelInvite() => _online(
+        (tx) async => tx.update(_houseDoc(await _myHouse(tx)), _noInvite),
+        denied: _houseDenied,
+      );
+
+  static Map<String, Object?> _without(String uid) => {
+        'memberIds': FieldValue.arrayRemove([uid]),
+        'members.$uid': FieldValue.delete(),
+        ..._noInvite,
+      };
+
+  @override
+  Future<void> removeMember(String uid) => _online(
+        (tx) async => tx.update(_houseDoc(await _myHouse(tx)), _without(uid)),
+        denied: 'Só quem criou a casa pode remover alguém.',
+      );
+
+  @override
+  Future<void> leaveHouse() {
+    final user = _user;
+    return _online((tx) async {
+      final houseId = await _myHouse(tx);
+      final house = (await tx.get(_houseDoc(houseId))).data();
+      if ((house?['memberIds'] as List? ?? const []).length < 2) {
+        throw const AppFailure(
+          'Só você está nesta casa. Se sair, os dados dela se perdem.',
+        );
+      }
+      tx
+        ..update(_houseDoc(houseId), _without(user.uid))
+        ..update(_userDoc(user.uid), {'houseId': null});
+    }, denied: _houseDenied);
   }
 
   @override
@@ -284,7 +401,7 @@ class FirebaseSessionRepository implements SessionRepository {
         throw invalid;
       }
       final houseId = data['houseId'] as String;
-      if (profile?['houseId'] == houseId) {
+      if (alreadyMember && profile?['houseId'] == houseId) {
         throw const AppFailure('Você já faz parte desta casa.');
       }
       final myName = profile?['name'] as String? ?? _authName(user);
@@ -293,6 +410,7 @@ class FirebaseSessionRepository implements SessionRepository {
           'memberIds': FieldValue.arrayUnion([user.uid]),
           'members.${user.uid}': myName,
           'joinCode': clean,
+          ..._noInvite,
         });
       }
       tx.set(_userDoc(user.uid), {'name': myName, 'houseId': houseId});

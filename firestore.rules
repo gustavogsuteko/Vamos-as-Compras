@@ -21,8 +21,21 @@ service cloud.firestore {
     function optionalText(value, max) {
       return value == null || text(value, max);
     }
+    // Teto de R$ 10 milhões.
+    function cents(value) {
+      return value is int && value >= 0 && value <= 1000000000;
+    }
     function optionalCents(value) {
-      return value == null || (value is int && value >= 0);
+      return value == null || cents(value);
+    }
+    // Também recusa infinito e NaN, que travariam os outros celulares.
+    function quantity(value) {
+      return value is number && value >= -1000000 && value <= 1000000;
+    }
+    // Milissegundos. Dois dias de folga para relógio adiantado no celular.
+    function moment(value) {
+      return value is int && value >= 0
+        && value <= request.time.toMillis() + 172800000;
     }
 
     // Perfil: cada pessoa só enxerga e altera o próprio.
@@ -48,7 +61,8 @@ service cloud.firestore {
 
     match /houses/{houseId} {
       function validHouse(data) {
-        return data.keys().hasOnly(['name', 'city', 'memberIds', 'members', 'joinCode'])
+        return data.keys().hasOnly(['name', 'city', 'memberIds', 'members', 'joinCode',
+                 'inviteCode', 'inviteUntil'])
           && filled(data.name, 80)
           && text(data.city, 80);
       }
@@ -60,14 +74,51 @@ service cloud.firestore {
                .hasOnly(['name', 'city']);
       }
 
-      // Quem é de fora só acrescenta a si mesmo, com convite válido desta casa.
+      // Um convite por vez. Gerar outro ou cancelar invalida o anterior.
+      function editsInvite() {
+        let after = request.resource.data;
+        return request.auth.uid in resource.data.memberIds
+          && after.diff(resource.data).affectedKeys()
+               .hasOnly(['inviteCode', 'inviteUntil'])
+          && ((after.inviteCode == null && after.inviteUntil == null)
+            || (filled(after.inviteCode, 8) && after.inviteUntil is timestamp
+              && getAfter(/databases/$(database)/documents/invites/$(after.inviteCode))
+                   .data.houseId == houseId));
+      }
+
+      // Quem criou a casa (o primeiro da lista) remove qualquer outro; os
+      // demais só saem. O convite aberto cai junto, para não servir de volta.
+      function removesMember() {
+        let before = resource.data;
+        let after = request.resource.data;
+        let gone = before.memberIds.removeAll(after.memberIds);
+        return request.auth.uid in before.memberIds
+          && after.diff(before).affectedKeys()
+               .hasOnly(['memberIds', 'members', 'inviteCode', 'inviteUntil'])
+          && gone.size() == 1
+          && after.memberIds.size() > 0
+          && after.memberIds == before.memberIds.removeAll(gone)
+          && after.members.diff(before.members).affectedKeys() == gone.toSet()
+          && !(gone[0] in after.members)
+          && (gone[0] == request.auth.uid
+            || before.memberIds[0] == request.auth.uid)
+          && after.get('inviteCode', null) == null
+          && after.get('inviteUntil', null) == null;
+      }
+
+      // Quem é de fora só acrescenta a si mesmo, com o convite em aberto desta
+      // casa, que se gasta ao ser usado.
       function joinsWithInvite() {
         let uid = request.auth.uid;
         let after = request.resource.data;
         let invite = get(/databases/$(database)/documents/invites/$(after.joinCode)).data;
         return !(uid in resource.data.memberIds)
           && after.diff(resource.data).affectedKeys()
-               .hasOnly(['memberIds', 'members', 'joinCode'])
+               .hasOnly(['memberIds', 'members', 'joinCode',
+                 'inviteCode', 'inviteUntil'])
+          && resource.data.get('inviteCode', null) == after.joinCode
+          && after.inviteCode == null
+          && after.inviteUntil == null
           && after.memberIds == resource.data.memberIds.concat([uid])
           && after.memberIds.size() <= 20
           && after.members.diff(resource.data.members).affectedKeys().hasOnly([uid])
@@ -79,25 +130,50 @@ service cloud.firestore {
       allow get: if signedIn() && request.auth.uid in resource.data.memberIds;
       allow create: if signedIn()
         && validHouse(request.resource.data)
-        && !('joinCode' in request.resource.data)
+        && request.resource.data.keys()
+             .hasOnly(['name', 'city', 'memberIds', 'members'])
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.members.keys().hasOnly([request.auth.uid])
         && filled(request.resource.data.members[request.auth.uid], 80);
       allow update: if signedIn()
         && validHouse(request.resource.data)
-        && (editsDetails() || joinsWithInvite());
+        && (editsDetails() || editsInvite() || removesMember()
+          || joinsWithInvite());
 
       match /pantry/{id} {
         // Sem `name`: item apagado em um celular que recebeu uma compra feita
         // no outro. O app o recupera a partir de `backup`.
+        function validLooks(data) {
+          return optionalText(data.get('emoji', null), 40)
+            && optionalText(data.get('imageUrl', null), 2000)
+            && optionalText(data.get('imageCredit', null), 1000);
+        }
+        function validBackup(data) {
+          return data is map
+            && data.keys().hasOnly(['name', 'category', 'unit', 'qty', 'minQty',
+                 'targetQty', 'emoji', 'imageUrl', 'imageCredit'])
+            && filled(data.name, 200)
+            && optionalText(data.get('unit', null), 20)
+            && optionalText(data.get('category', null), 60)
+            && quantity(data.get('qty', 0))
+            && quantity(data.get('minQty', 0))
+            && quantity(data.get('targetQty', 0))
+            && validLooks(data);
+        }
         function validPantry(data) {
-          return data.qty is number
-            && (('name' in data && filled(data.name, 200)
-                  && text(data.unit, 20) && text(data.category, 60)
-                  && data.minQty is number && data.targetQty is number)
-                || (!('name' in data) && data.backup is map
-                  && filled(data.backup.name, 200)))
-            && optionalText(data.get('imageUrl', null), 2000);
+          return data.keys().hasOnly(['name', 'category', 'unit', 'qty',
+                 'minQty', 'targetQty', 'emoji', 'imageUrl', 'imageCredit',
+                 'backup', 'revived'])
+            && id.size() <= 200
+            && quantity(data.qty)
+            && data.get('revived', true) == true
+            && ('name' in data
+              ? (filled(data.name, 200)
+                && text(data.unit, 20) && text(data.category, 60)
+                && quantity(data.minQty) && quantity(data.targetQty)
+                && (!('backup' in data) || validBackup(data.backup)))
+              : validBackup(data.backup))
+            && validLooks(data);
         }
         allow read, delete: if isMember(houseId);
         allow create, update: if isMember(houseId)
@@ -106,11 +182,20 @@ service cloud.firestore {
 
       match /list/{id} {
         function validListItem(data) {
-          return filled(data.name, 200)
-            && data.qty is number
+          return data.keys().hasOnly(['name', 'category', 'unit', 'qty',
+                 'emoji', 'imageUrl', 'pantryItemId', 'addedByName', 'checked',
+                 'checkedByName', 'paidCents', 'createdAt', 'closedBy',
+                 'closedAt'])
+            && id.size() <= 200
+            && filled(data.name, 200)
+            && quantity(data.qty)
             && text(data.unit, 20)
             && data.checked is bool
-            && data.createdAt is int
+            && moment(data.createdAt)
+            && optionalText(data.get('category', null), 60)
+            && optionalText(data.get('emoji', null), 40)
+            && optionalText(data.get('addedByName', null), 80)
+            && optionalText(data.get('checkedByName', null), 80)
             && optionalCents(data.get('paidCents', null))
             && optionalText(data.get('pantryItemId', null), 200)
             && optionalText(data.get('imageUrl', null), 2000);
@@ -144,13 +229,15 @@ service cloud.firestore {
       match /movements/{id} {
         allow read: if isMember(houseId);
         allow create: if isMember(houseId)
+          && request.resource.data.keys().hasOnly(['pantryItemId', 'itemName',
+               'delta', 'type', 'byUid', 'byName', 'at'])
           && filled(request.resource.data.pantryItemId, 200)
           && text(request.resource.data.itemName, 200)
-          && request.resource.data.delta is number
+          && quantity(request.resource.data.delta)
           && request.resource.data.type in ['purchase', 'withdrawal', 'adjustment']
           && request.resource.data.byUid == request.auth.uid
           && text(request.resource.data.byName, 80)
-          && request.resource.data.at is int;
+          && moment(request.resource.data.at);
       }
 
       // Uma marca por compra substituída. Como também só se cria, a mesma
@@ -177,12 +264,19 @@ service cloud.firestore {
         }
         allow read: if isMember(houseId);
         allow create: if isMember(houseId)
+          && request.resource.data.keys().hasOnly(['market', 'byName', 'byUid',
+               'at', 'items', 'totalCents', 'source', 'receiptKey',
+               'replacesId'])
+          && id.size() <= 200
           && text(request.resource.data.market, 200)
           && text(request.resource.data.byName, 80)
-          && request.resource.data.at is int
+          // Ausente nas compras feitas pela primeira versão do app.
+          && request.resource.data.get('byUid', request.auth.uid) == request.auth.uid
+          && moment(request.resource.data.at)
+          // As regras não percorrem listas; o app tolera linha malformada.
           && request.resource.data.items is list
-          && request.resource.data.totalCents is int
-          && request.resource.data.totalCents >= 0
+          && request.resource.data.items.size() <= 500
+          && cents(request.resource.data.totalCents)
           && request.resource.data.source in ['list', 'receipt']
           && optionalText(request.resource.data.get('receiptKey', null), 60)
           && validReplacement(request.resource.data.get('replacesId', null));

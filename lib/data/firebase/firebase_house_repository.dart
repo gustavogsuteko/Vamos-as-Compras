@@ -37,7 +37,9 @@ const closedItemsKeptFor = Duration(days: 31);
 PantryItem? pantryItemFromDoc(String id, Map<String, dynamic> data) {
   final deleted = data['name'] == null;
   final item = PantryItem.fromMap(id, {
-    if (deleted) ..._Json.from(data[_backup] as Map? ?? const {}),
+    if (deleted)
+      if (data[_backup] case final Map<Object?, Object?> backup)
+        ...backup.cast<String, Object?>(),
     ...data,
   });
   if (deleted && data[_revived] != true) return null;
@@ -93,11 +95,16 @@ class FirebaseHouseRepository implements HouseRepository {
   Stream<House> watchHouse() =>
       _house.snapshots().where((doc) => doc.exists).map((doc) {
         final data = doc.data()!;
+        final ids = data['memberIds'];
+        final until = data['inviteUntil'];
         return House(
           id: doc.id,
           name: data['name'] as String? ?? '',
           city: data['city'] as String? ?? 'Curitiba',
           members: Map<String, String>.from(data['members'] as Map? ?? {}),
+          ownerId: ids is List && ids.isNotEmpty ? ids.first as String? : null,
+          inviteCode: data['inviteCode'] as String?,
+          inviteUntil: until is Timestamp ? until.toDate() : null,
         );
       });
 
@@ -533,8 +540,9 @@ class FirebaseHouseRepository implements HouseRepository {
             _list.doc(id), _closing(purchase.id), SetOptions(merge: true)));
   }
 
-  static _Json _purchaseData(Purchase purchase) => {
+  _Json _purchaseData(Purchase purchase) => {
         ...withinLimits(purchase.toMap()),
+        'byUid': _user.uid,
         'items': [for (final i in purchase.items) withinLimits(i.toMap())],
       };
 }

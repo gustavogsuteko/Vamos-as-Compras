@@ -15,12 +15,16 @@ AppFailure authFailure(Object error) {
     'user-not-found' =>
       'E-mail ou senha incorretos.',
     'invalid-email' => 'Esse e-mail não parece válido.',
-    'email-already-in-use' => 'Já existe uma conta com esse e-mail.',
+    'email-already-in-use' => 'Não foi possível criar a conta com esse e-mail. Se você já tem uma, '
+          'entre ou use "Esqueci a senha".',
     'weak-password' => 'Escolha uma senha com pelo menos 6 caracteres.',
     'user-disabled' => 'Essa conta foi desativada.',
     'too-many-requests' =>
       'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.',
     'network-request-failed' => _offline,
+    'admin-restricted-operation' =>
+      'O cadastro de contas novas está desligado. Peça a quem cuida do app '
+          'para ligar no Firebase.',
     'operation-not-allowed' =>
       'O login por e-mail e senha não está ativado no Firebase.',
     _ => 'Não foi possível concluir. Tente de novo em instantes.',

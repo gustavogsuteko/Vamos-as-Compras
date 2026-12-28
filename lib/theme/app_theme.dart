@@ -209,6 +209,12 @@ abstract final class AppTheme {
         centerTitle: false,
         titleTextStyle: text.titleLarge,
       ),
+      navigationRailTheme: NavigationRailThemeData(
+        backgroundColor: c.surfaceContainer,
+        indicatorColor: c.primaryContainer,
+        selectedIconTheme: IconThemeData(color: c.onPrimaryContainer),
+        unselectedIconTheme: IconThemeData(color: c.onSurfaceVariant),
+      ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: c.surfaceContainer,
         indicatorColor: c.primaryContainer,

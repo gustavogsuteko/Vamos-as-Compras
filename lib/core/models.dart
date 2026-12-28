@@ -1,9 +1,52 @@
 /// Domain models shared by every feature. Money is always integer cents.
 library;
 
-DateTime _date(Object? v) =>
-    DateTime.fromMillisecondsSinceEpoch((v as num?)?.toInt() ?? 0);
-double _double(Object? v, [double or = 0]) => (v as num?)?.toDouble() ?? or;
+// Documents may have been written by another version of the app, or outside it.
+// One odd field must never stop the whole list from opening, so nothing below
+// throws: what cannot be read becomes the default.
+
+/// Limits of [DateTime] are far wider; this keeps screens and sums sane.
+final _lastMillis = DateTime.utc(2200).millisecondsSinceEpoch;
+
+DateTime _date(Object? v) => DateTime.fromMillisecondsSinceEpoch(
+    v is num && v.isFinite ? v.clamp(0, _lastMillis).toInt() : 0);
+
+/// Next to zero counts as zero: dividing by it would overflow.
+double _double(Object? v, [double or = 0]) => v is num && v.isFinite
+    ? (v.abs() < 1e-6 ? 0 : v.clamp(-1000000, 1000000).toDouble())
+    : or;
+
+int? _cents(Object? v) =>
+    v is num && v.isFinite ? v.clamp(-1000000000, 1000000000).toInt() : null;
+
+String? _text(Object? v, [int max = 200]) => v is! String
+    ? null
+    : v.length > max
+    ? v.substring(0, max)
+    : v;
+
+/// Null for what could not be the id of a Firestore document.
+String? _id(Object? v) =>
+    v is String &&
+        v.isNotEmpty &&
+        v.length <= 200 &&
+        !v.contains('/') &&
+        v != '.' &&
+        v != '..' &&
+        !v.startsWith('__')
+    ? v
+    : null;
+
+/// Only the photo site the app uses. Any other address would let one member
+/// make every phone of the house call a server of their choice.
+String? _photo(Object? v) {
+  final url = v is String ? Uri.tryParse(v) : null;
+  return url != null &&
+          url.scheme == 'https' &&
+          url.host.endsWith('.openfoodfacts.org')
+      ? v as String
+      : null;
+}
 
 class PantryItem {
   const PantryItem({
@@ -71,15 +114,15 @@ class PantryItem {
 
   factory PantryItem.fromMap(String id, Map<String, Object?> m) => PantryItem(
         id: id,
-        name: m['name'] as String? ?? '',
-        category: m['category'] as String? ?? 'outros',
-        unit: m['unit'] as String? ?? 'un',
+        name: _text(m['name']) ?? '',
+        category: _text(m['category']) ?? 'outros',
+        unit: _text(m['unit']) ?? 'un',
         qty: _double(m['qty']),
         minQty: _double(m['minQty'], 1),
         targetQty: _double(m['targetQty'], 1),
-        emoji: m['emoji'] as String?,
-        imageUrl: m['imageUrl'] as String?,
-        imageCredit: m['imageCredit'] as String?,
+        emoji: _text(m['emoji']),
+        imageUrl: _photo(m['imageUrl']),
+        imageCredit: _text(m['imageCredit'], 1000),
       );
 }
 
@@ -116,13 +159,13 @@ class Movement {
 
   factory Movement.fromMap(String id, Map<String, Object?> m) => Movement(
         id: id,
-        pantryItemId: m['pantryItemId'] as String? ?? '',
-        itemName: m['itemName'] as String? ?? '',
+        pantryItemId: _id(m['pantryItemId']) ?? '',
+        itemName: _text(m['itemName']) ?? '',
         delta: _double(m['delta']),
         type: MovementType.values.asNameMap()[m['type']] ??
             MovementType.adjustment,
-        byUid: m['byUid'] as String? ?? '',
-        byName: m['byName'] as String? ?? '',
+        byUid: _text(m['byUid']) ?? '',
+        byName: _text(m['byName']) ?? '',
         at: _date(m['at']),
       );
 }
@@ -201,17 +244,17 @@ class ListItem {
 
   factory ListItem.fromMap(String id, Map<String, Object?> m) => ListItem(
         id: id,
-        name: m['name'] as String? ?? '',
-        category: m['category'] as String? ?? 'outros',
-        unit: m['unit'] as String? ?? 'un',
+        name: _text(m['name']) ?? '',
+        category: _text(m['category']) ?? 'outros',
+        unit: _text(m['unit']) ?? 'un',
         qty: _double(m['qty'], 1),
-        emoji: m['emoji'] as String?,
-        imageUrl: m['imageUrl'] as String?,
-        pantryItemId: m['pantryItemId'] as String?,
-        addedByName: m['addedByName'] as String? ?? '',
-        checked: m['checked'] as bool? ?? false,
-        checkedByName: m['checkedByName'] as String?,
-        paidCents: (m['paidCents'] as num?)?.toInt(),
+        emoji: _text(m['emoji']),
+        imageUrl: _photo(m['imageUrl']),
+        pantryItemId: _id(m['pantryItemId']),
+        addedByName: _text(m['addedByName']) ?? '',
+        checked: m['checked'] == true,
+        checkedByName: _text(m['checkedByName']),
+        paidCents: _cents(m['paidCents']),
         createdAt: _date(m['createdAt']),
       );
 }
@@ -233,8 +276,11 @@ class PurchaseItem {
   final int? totalCents;
   final String? pantryItemId;
 
-  int? get unitCents =>
-      totalCents == null || qty <= 0 ? null : (totalCents! / qty).round();
+  int? get unitCents {
+    if (totalCents == null || qty <= 0) return null;
+    final price = totalCents! / qty;
+    return price.isFinite ? price.round() : null;
+  }
 
   Map<String, Object?> toMap() => {
         'name': name,
@@ -246,12 +292,12 @@ class PurchaseItem {
       };
 
   factory PurchaseItem.fromMap(Map<String, Object?> m) => PurchaseItem(
-        name: m['name'] as String? ?? '',
+        name: _text(m['name']) ?? '',
         qty: _double(m['qty'], 1),
-        unit: m['unit'] as String? ?? 'un',
-        category: m['category'] as String? ?? 'outros',
-        totalCents: (m['totalCents'] as num?)?.toInt(),
-        pantryItemId: m['pantryItemId'] as String?,
+        unit: _text(m['unit']) ?? 'un',
+        category: _text(m['category']) ?? 'outros',
+        totalCents: _cents(m['totalCents']),
+        pantryItemId: _id(m['pantryItemId']),
       );
 }
 
@@ -266,11 +312,15 @@ class Purchase {
     required this.totalCents,
     required this.source,
     required this.byName,
+    this.byUid,
     this.receiptKey,
     this.replacesId,
   });
 
   final String id, market, byName;
+
+  /// Account that saved it. Null in purchases of the first version.
+  final String? byUid;
   final DateTime at;
   final List<PurchaseItem> items;
 
@@ -289,6 +339,7 @@ class Purchase {
   Map<String, Object?> toMap() => {
         'market': market,
         'byName': byName,
+        if (byUid != null) 'byUid': byUid,
         'at': at.millisecondsSinceEpoch,
         'items': [for (final i in items) i.toMap()],
         'totalCents': totalCents,
@@ -299,18 +350,23 @@ class Purchase {
 
   factory Purchase.fromMap(String id, Map<String, Object?> m) => Purchase(
         id: id,
-        market: m['market'] as String? ?? '',
-        byName: m['byName'] as String? ?? '',
+        market: _text(m['market']) ?? '',
+        byName: _text(m['byName']) ?? '',
+        byUid: _text(m['byUid']),
         at: _date(m['at']),
         items: [
-          for (final i in (m['items'] as List? ?? const []))
-            PurchaseItem.fromMap(Map<String, Object?>.from(i as Map)),
+          if (m['items'] case final List<Object?> lines)
+            for (final line in lines.whereType<Map<Object?, Object?>>())
+              PurchaseItem.fromMap({
+                for (final MapEntry(:key, :value) in line.entries)
+                  if (key is String) key: value,
+              }),
         ],
-        totalCents: (m['totalCents'] as num?)?.toInt() ?? 0,
+        totalCents: _cents(m['totalCents']) ?? 0,
         source: PurchaseSource.values.asNameMap()[m['source']] ??
             PurchaseSource.list,
-        receiptKey: m['receiptKey'] as String?,
-        replacesId: m['replacesId'] as String?,
+        receiptKey: _text(m['receiptKey']),
+        replacesId: _text(m['replacesId'], 1000),
       );
 }
 
@@ -320,9 +376,27 @@ class House {
     required this.name,
     required this.members,
     this.city = 'Curitiba',
+    this.ownerId,
+    this.inviteCode,
+    this.inviteUntil,
   });
 
   final String id, name, city;
+
+  /// Who created the house, or the oldest member after they left. Only this
+  /// person removes others.
+  final String? ownerId;
+
+  /// The open invite, if any: one at a time, good for one person.
+  final String? inviteCode;
+  final DateTime? inviteUntil;
+
+  bool hasOpenInvite(DateTime now) =>
+      inviteCode != null && (inviteUntil?.isAfter(now) ?? false);
+
+  /// The name the house knows for [uid]; [written] is what the record itself
+  /// claims, used only when that account is no longer here.
+  String nameOf(String? uid, String written) => members[uid] ?? written;
 
   /// uid -> display name.
   final Map<String, String> members;

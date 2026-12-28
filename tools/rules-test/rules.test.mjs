@@ -6,7 +6,7 @@ import {
   assertFails, assertSucceeds, initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  Timestamp, arrayUnion, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs,
+  Timestamp, arrayRemove, arrayUnion, collection, collectionGroup, deleteDoc, deleteField, doc, getDoc, getDocs,
   increment, runTransaction, serverTimestamp, setDoc, setLogLevel, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
@@ -44,7 +44,12 @@ const purchase = (over = {}) => ({
   source: 'list', receiptKey: null, ...over,
 });
 const join = (db, uid, over = {}) => updateDoc(h(db), {
-  memberIds: arrayUnion(uid), [`members.${uid}`]: 'Eva', joinCode: CODE, ...over,
+  memberIds: arrayUnion(uid), [`members.${uid}`]: 'Eva', joinCode: CODE,
+  inviteCode: null, inviteUntil: null, ...over,
+});
+const remove = (db, uid, over = {}) => updateDoc(h(db), {
+  memberIds: arrayRemove(uid), [`members.${uid}`]: deleteField(),
+  inviteCode: null, inviteUntil: null, ...over,
 });
 
 beforeEach(async () => {
@@ -58,6 +63,7 @@ beforeEach(async () => {
     await setDoc(h(db), {
       name: 'Nossa casa', city: 'Curitiba', memberIds: ['ana', 'bia'],
       members: { ana: 'Ana', bia: 'Bia' },
+      inviteCode: CODE, inviteUntil: inHours(48),
     });
     await setDoc(doc(db, 'houses', 'casa2'), {
       name: 'Outra', city: 'Curitiba', memberIds: ['zoe'], members: { zoe: 'Zoe' },
@@ -138,11 +144,12 @@ test('entrar na casa: a transação do app funciona', async () => {
   await assertSucceeds(runTransaction(eve, async (tx) => {
     await tx.get(doc(eve, 'invites', CODE));
     await tx.get(doc(eve, 'users/eve'));
-    tx.update(h(eve), { memberIds: arrayUnion('eve'), 'members.eve': 'Eva', joinCode: CODE });
+    tx.update(h(eve), { memberIds: arrayUnion('eve'), 'members.eve': 'Eva', joinCode: CODE, inviteCode: null, inviteUntil: null });
     tx.set(doc(eve, 'users/eve'), { name: 'Eva', houseId: HOUSE });
   }));
   const house = (await assertSucceeds(getDoc(h(eve)))).data();
   assert.deepEqual(house.memberIds, ['ana', 'bia', 'eve']);
+  await assertFails(join(env.authenticatedContext('leo').firestore(), 'leo')); // já foi usado
   await assertSucceeds(getDocs(collection(eve, 'houses', HOUSE, 'pantry')));
 });
 
@@ -150,6 +157,7 @@ test('entrar na casa: recusa convite vencido, de outra casa, inexistente ou ause
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'invites', 'VENCDQ22'), { houseId: HOUSE, createdBy: 'ana', expiresAt: inHours(-1) });
+    await setDoc(h(db), { inviteCode: 'VENCDQ22' }, { merge: true });
     await setDoc(doc(db, 'invites', 'QUTRACA2'), { houseId: 'casa2', createdBy: 'zoe', expiresAt: inHours(48) });
   });
   await assertFails(join(eve, 'eve', { joinCode: 'VENCDQ22' }));
@@ -167,7 +175,76 @@ test('entrar na casa: só acrescenta a si mesmo e nada mais', async () => {
   await assertFails(join(eve, 'eve', { name: 'Minha' }));
 });
 
-test('membro não remove nem renomeia os outros, nem apaga a casa', async () => {
+test('convite: um por vez, e cancelar vale na hora', async () => {
+  const issue = (db, uid, code, houseCode = code) => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'invites', code), { houseId: HOUSE, createdBy: uid, expiresAt: inHours(48) });
+    b.update(h(db), { inviteCode: houseCode, inviteUntil: inHours(48) });
+    return b.commit();
+  };
+  await assertFails(updateDoc(h(eve), { inviteCode: null, inviteUntil: null }));
+  await assertFails(issue(bia, 'bia', 'HJKMNPQ8', 'HJKMNPQ9')); // código sem convite
+  await assertSucceeds(issue(bia, 'bia', 'HJKMNPQ3'));
+  await assertFails(join(eve, 'eve')); // o anterior caiu
+  await assertSucceeds(updateDoc(h(ana), { inviteCode: null, inviteUntil: null }));
+  await assertFails(join(eve, 'eve', { joinCode: 'HJKMNPQ3' }));
+  await assertSucceeds(issue(ana, 'ana', 'HJKMNPQ4'));
+  await assertFails(join(eve, 'eve', { joinCode: 'HJKMNPQ4', inviteCode: 'HJKMNPQ4' })); // tem de gastar
+  await assertSucceeds(join(eve, 'eve', { joinCode: 'HJKMNPQ4' }));
+});
+
+test('quem criou a casa remove; os outros só saem', async () => {
+  await assertFails(remove(bia, 'ana'));
+  await assertFails(remove(eve, 'bia'));
+  await assertFails(remove(ana, 'bia', { inviteCode: CODE, inviteUntil: inHours(48) }));
+  await assertFails(remove(ana, 'bia', { 'members.ana': 'Outra' }));
+  await assertFails(updateDoc(h(ana), { memberIds: arrayRemove('bia'), inviteCode: null, inviteUntil: null }));
+  await assertFails(updateDoc(h(ana), { memberIds: ['bia'], members: { ana: 'Ana' }, inviteCode: null, inviteUntil: null }));
+  await assertFails(updateDoc(h(ana), { memberIds: [], members: {}, inviteCode: null, inviteUntil: null }));
+  await assertSucceeds(remove(ana, 'bia'));
+  await assertFails(getDoc(h(bia)));
+  await assertFails(getDocs(collection(bia, 'houses', HOUSE, 'list')));
+  await assertFails(join(bia, 'bia')); // o convite aberto caiu junto
+  await assertFails(remove(ana, 'ana')); // a casa não fica sem ninguém
+});
+
+test('sair da casa: a transação do app; o próximo passa a cuidar dela', async () => {
+  await assertSucceeds(runTransaction(ana, async (tx) => {
+    await tx.get(h(ana));
+    await tx.get(doc(ana, 'users/ana'));
+    tx.update(h(ana), { memberIds: arrayRemove('ana'), 'members.ana': deleteField(), inviteCode: null, inviteUntil: null });
+    tx.set(doc(ana, 'users/ana'), { name: 'Ana', houseId: null });
+  }));
+  await assertFails(getDoc(h(ana)));
+  assert.deepEqual((await getDoc(h(bia))).data().memberIds, ['bia']);
+});
+
+test('dados que travariam os outros celulares são recusados', async () => {
+  const far = Date.now() + 72 * HOUR;
+  const put = (c, id, data) => setDoc(h(ana, c, id), data);
+  for (const bad of [{ emoji: 5 }, { imageCredit: 1 }, { extra: 1 }, { category: 1 }, { qty: Infinity },
+    { qty: NaN }, { minQty: 1e300 }, { backup: { name: 'x', unit: 1 } }, { backup: 'x' }, { emoji: 'x'.repeat(41) }]) {
+    await assertFails(put('pantry', 'x', pantry(bad)));
+  }
+  await assertFails(put('pantry', 'x'.repeat(300), pantry()));
+  for (const bad of [{ category: 5 }, { emoji: 5 }, { addedByName: 1 }, { checkedByName: 1 }, { extra: 1 },
+    { qty: Infinity }, { createdAt: 9e15 }, { createdAt: far }, { createdAt: -1 }]) {
+    await assertFails(put('list', 'x', listItem(bad)));
+  }
+  for (const bad of [{ delta: NaN }, { delta: 1e308 }, { at: 9e15 }, { at: far }, { extra: 1 }]) {
+    await assertFails(put('movements', 'x', movement('ana', bad)));
+  }
+  for (const bad of [{ at: 9e15 }, { at: far }, { extra: 1 }, { items: Array(501).fill(1) },
+    { byUid: 'bia' }, { totalCents: 1e12 }]) {
+    await assertFails(put('purchases', 'x', purchase(bad)));
+  }
+  await assertFails(put('purchases', 'x'.repeat(300), purchase()));
+  // Relógio adiantado em um dia e o formato do app continuam aceitos.
+  await assertSucceeds(put('purchases', 'ok', purchase({ byUid: 'ana', at: Date.now() + 24 * HOUR, replacesId: null })));
+  await assertSucceeds(put('movements', 'ok', movement('ana', { at: Date.now() + 24 * HOUR })));
+});
+
+test('membro não mexe na lista de moradores por fora, nem apaga a casa', async () => {
   await assertFails(updateDoc(h(ana), { memberIds: ['ana'] }));
   await assertFails(updateDoc(h(ana), { members: { ana: 'Ana' } }));
   await assertFails(updateDoc(h(ana), { memberIds: arrayUnion('eve') }));

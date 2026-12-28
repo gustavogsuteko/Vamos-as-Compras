@@ -177,7 +177,7 @@ void main() {
     await backend.store.flush();
     final prefs = await SharedPreferences.getInstance();
     final json = jsonDecode(prefs.getString(LocalStore.storageKey)!) as Map;
-    (json['pantry'] as Map)['ruim'] = {'name': 7};
+    (json['pantry'] as Map)['ruim'] = 7;
     json['movements'] = 'x';
     final raw = jsonEncode(json);
     await prefs.setString(LocalStore.storageKey, raw);

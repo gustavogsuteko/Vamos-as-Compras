@@ -108,6 +108,8 @@ const _maxLength = {
   'addedByName': 80,
   'checkedByName': 80,
   'byName': 80,
+  'emoji': 40,
+  'imageCredit': 1000,
 };
 
 String clip(String text, int max) {

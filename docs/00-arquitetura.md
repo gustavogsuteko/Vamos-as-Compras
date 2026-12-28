@@ -9,16 +9,18 @@ Flutter + Riverpod (sem geração de código) + Firebase (Auth por e-mail/senha,
 4. **Fechar compra é idempotente:** id da compra gerado no aparelho antes de gravar; um único batch.
 5. **Nada de preço inventado.** Preço vem do que a casa pagou ou de fonte identificada.
 6. Cupom fiscal sempre passa por revisão antes de salvar.
-7. Sem Firebase configurado, o app roda em modo local (só neste aparelho) e avisa isso na tela.
+7. **Um documento estranho nunca esconde os outros.** A leitura (`fromMap`) não lança erro: o que não dá para ler vira o valor padrão. Campo novo entra também no `hasOnly` de `firestore.rules`.
+8. Ao trocar de conta, o app recomeça do zero (`AccountScope`); no navegador, sair apaga a cópia local.
+9. Sem Firebase configurado, o app roda em modo local (só neste aparelho) e avisa isso na tela.
 
 ## Coleções
 - `users/{uid}`: name, houseId
 - `invites/{code}`: houseId, createdBy, expiresAt
-- `houses/{houseId}`: name, city, memberIds[], members{uid: name}, joinCode (código usado na última entrada)
+- `houses/{houseId}`: name, city, memberIds[], members{uid: name}, joinCode (código usado na última entrada), inviteCode e inviteUntil (o convite aberto, um por vez, gasto por quem entra). O primeiro de `memberIds` cuida da casa: só essa pessoa remove outras. Quem sai ou é removido leva junto o convite aberto
 - `houses/{houseId}/pantry/{id}`: PantryItem
 - `houses/{houseId}/movements/{id}`: Movement
 - `houses/{houseId}/list/{id}`: ListItem
-- `houses/{houseId}/purchases/{id}`: Purchase (itens embutidos)
+- `houses/{houseId}/purchases/{id}`: Purchase (itens embutidos), com `byUid` conferido pelas regras. O nome mostrado vem de `members[byUid]`; `byName` só vale para quem já saiu
 - `houses/{houseId}/replaced/{idDaCompraAntiga}`: marca de compra substituída por cupom (só criação)
 
 ## Camadas e donos

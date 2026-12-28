@@ -75,6 +75,7 @@ class MovementsScreen extends ConsumerWidget {
     final undone = undoneMovementIds(all);
     final pantry = ref.watch(pantryByIdProvider);
     final myUid = ref.watch(currentUserProvider.select((u) => u.value?.uid));
+    final house = ref.watch(houseProvider).value;
     final now = DateTime.now();
 
     // Day headers (String) and movements, already flat for the builder.
@@ -110,11 +111,12 @@ class MovementsScreen extends ConsumerWidget {
         }
         final item = pantry[row.pantryItemId];
         final isUndone = undone.contains(row.id);
+        final author = house?.nameOf(row.byUid, row.byName) ?? row.byName;
         final who = row.byUid == myUid
             ? 'Você'
-            : row.byName.isEmpty
+            : author.isEmpty
             ? 'Alguém'
-            : row.byName;
+            : author;
         final text = describeMovement(row, who: who, unit: item?.unit);
         // Purchases are corrected in the history, where the price also lives.
         final canUndo =

@@ -79,6 +79,12 @@ Future<Object?> _run(
       return session.createInvite();
     case 'joinHouse':
       await session.joinHouse(a['code']! as String);
+    case 'cancelInvite':
+      await session.cancelInvite();
+    case 'removeMember':
+      await session.removeMember(a['uid']! as String);
+    case 'leaveHouse':
+      await session.leaveHouse();
     case 'state':
       final user = c.read(currentUserProvider);
       final house = c.read(houseProvider);

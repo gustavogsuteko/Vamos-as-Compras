@@ -86,6 +86,37 @@ class Phone {
     }
   }
 
+  /// On the web, leaving erases this browser's copy and reloads the page.
+  async signOut() {
+    const reloaded = this.page.waitForEvent('load', { timeout: 30000 });
+    await this.call('signOut').catch((e) => {
+      if (!/context was destroyed|navigation/i.test(String(e))) throw e;
+    });
+    await reloaded;
+    await this.page.waitForFunction(() => typeof window.e2e === 'function', null, { timeout: 60000 });
+  }
+
+  /// Documents that Firestore keeps in this browser.
+  cachedDocuments() {
+    return this.page.evaluate(async () => {
+      let count = 0;
+      for (const { name } of await indexedDB.databases()) {
+        if (!name.startsWith('firestore')) continue;
+        const db = await new Promise((ok, no) => {
+          const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = no;
+        });
+        for (const store of [...db.objectStoreNames].filter((s) => /^remoteDocuments/.test(s))) {
+          count += await new Promise((ok, no) => {
+            const r = db.transaction(store).objectStore(store).count();
+            r.onsuccess = () => ok(r.result); r.onerror = no;
+          });
+        }
+        db.close();
+      }
+      return count;
+    });
+  }
+
   synced() { return this.until('tudo sincronizado', (s) => s.pending === false, 60000); }
 }
 
@@ -358,10 +389,45 @@ await scenario('11. Anular a mesma compra nos dois celulares, um offline, devolv
 });
 
 await scenario('12. Sair da conta e entrar de novo recupera a casa', async () => {
-  await a.call('signOut');
+  await a.signOut();
   await a.until('saiu', (s) => s.user === null);
   await a.call('signIn', { email: 'ana@exemplo.com', password: 'segredo1' });
   await a.until('voltou', (s) => s.user?.houseId === house && item(s, 'arroz')?.qty === 1);
+});
+
+await scenario('13. Sair no navegador apaga a cópia local da casa', async () => {
+  await b.synced();
+  assert.ok(await b.cachedDocuments() > 0);
+  await b.signOut();
+  await b.until('saiu', (s) => s.user === null);
+  assert.equal(await b.cachedDocuments(), 0);
+  await b.call('signIn', { email: 'bia@exemplo.com', password: 'segredo2' });
+  await b.until('voltou', (s) => s.user?.houseId === house && item(s, 'arroz')?.qty === 1);
+});
+
+await scenario('14. Pessoa removida perde o acesso na hora e volta só com convite novo', async () => {
+  const old = await a.call('createInvite');
+  const bia = (await b.call('state')).user.uid;
+  await assert.rejects(b.call('removeMember', { uid: (await a.call('state')).user.uid }), /criou a casa/);
+  await a.call('removeMember', { uid: bia });
+  await a.until('1 membro', (s) => Object.keys(s.members).length === 1);
+  await b.until('sem casa', (s) => s.user?.houseId === null);
+  await assert.rejects(b.call('joinHouse', { code: old }), /inválido/);
+  const cancelled = await a.call('createInvite');
+  await a.call('cancelInvite');
+  await assert.rejects(b.call('joinHouse', { code: cancelled }), /inválido/);
+  await b.call('joinHouse', { code: await a.call('createInvite') });
+  await b.until('voltou', (s) => s.user?.houseId === house && item(s, 'arroz')?.qty === 1);
+});
+
+await scenario('15. Quem criou a casa sai, e a outra pessoa continua', async () => {
+  await a.call('leaveHouse');
+  await a.until('sem casa', (s) => s.user?.houseId === null);
+  await b.until('sozinha', (s) => Object.keys(s.members).length === 1);
+  await assert.rejects(b.call('leaveHouse'), /Só você/);
+  await a.call('createHouse', { name: 'Casa nova' });
+  await assert.rejects(a.call('createHouse', { name: 'Outra' }), /já faz parte/);
+  await a.until('casa nova', (s) => s.user?.houseId && s.user.houseId !== house && s.pantry?.length === 0);
 });
 
 await browser.close();

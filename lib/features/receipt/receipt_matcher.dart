@@ -92,8 +92,11 @@ const _variants = {
 
 /// Lowercase words, abbreviations expanded, sizes and noise removed.
 List<String> matchTokens(String text) {
-  final base = normalizeName(text)
-      .replaceAll(RegExp(r'\d+(?:[.,]\d+)?\s*(?:kg|g|gr|mg|ml|l|lt|un|mt?|cm)?\b'), ' ')
+  // The bounds keep a long run of digits from taking quadratic time.
+  final base = normalizeName(
+    text.length > 200 ? text.substring(0, 200) : text,
+  )
+      .replaceAll(RegExp(r'(?<!\d)\d{1,20}(?:[.,]\d+)?\s*(?:kg|g|gr|mg|ml|l|lt|un|mt?|cm)?\b'), ' ')
       .replaceAll(RegExp(r'[^a-z ]'), ' ')
       .split(RegExp(r'\s+'))
       .where((t) => t.isNotEmpty)

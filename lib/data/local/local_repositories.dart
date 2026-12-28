@@ -59,7 +59,13 @@ class LocalSessionRepository implements SessionRepository {
   @override
   Future<String> createInvite() => _needsFirebase();
   @override
+  Future<void> cancelInvite() => _needsFirebase();
+  @override
   Future<void> joinHouse(String code) => _needsFirebase();
+  @override
+  Future<void> removeMember(String uid) => _needsFirebase();
+  @override
+  Future<void> leaveHouse() => _needsFirebase();
 }
 
 class LocalHouseRepository implements HouseRepository {

@@ -61,6 +61,16 @@ class FakeSession implements SessionRepository, Backend {
   }
 
   @override
+  Future<void> cancelInvite() async => _call('cancelInvite');
+  @override
+  Future<void> removeMember(String uid) async => _call('remove $uid');
+  @override
+  Future<void> leaveHouse() async {
+    _call('leave');
+    users.add(const AppUser(uid: 'u', name: 'Ana'));
+  }
+
+  @override
   Future<void> joinHouse(String code) async {
     _call('join $code');
     users.add(const AppUser(uid: 'u', name: 'Ana', houseId: 'h'));

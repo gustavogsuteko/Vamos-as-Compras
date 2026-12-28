@@ -41,10 +41,36 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
+  <!-- A casa é particular: o endereço não deve aparecer em buscadores. -->
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0B6B4F">
+
   <title>Vamos às Compras</title>
+  <style>
+    body { margin: 0; background: #FBF9F4; color: #0B6B4F; }
+    #opening {
+      position: fixed; inset: 0; display: grid; place-content: center;
+      justify-items: center; gap: 16px; font: 600 22px system-ui, sans-serif;
+    }
+    #opening img { width: 88px; height: 88px; border-radius: 20px; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #111512; color: #9BD7BF; }
+    }
+  </style>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <!-- Aparece enquanto o app é baixado, o que só demora na primeira visita. -->
+  <div id="opening" role="status">
+    <img src="icons/Icon-192.png" alt="">
+    Abrindo a sua casa…
+  </div>
+  <noscript>Este app precisa de JavaScript ligado no navegador.</noscript>
+  <script>
+    addEventListener('flutter-first-frame', function () {
+      document.getElementById('opening').remove();
+    });
+  </script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

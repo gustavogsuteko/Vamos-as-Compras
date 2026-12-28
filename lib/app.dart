@@ -67,6 +67,16 @@ MaterialApp _app({
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
   navigatorObservers: observers,
   home: home,
+  // Lines as wide as a computer screen are hard to read across.
+  builder: (context, child) => ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainer,
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1040),
+        child: child,
+      ),
+    ),
+  ),
 );
 
 /// Shown when the data layer could not start (wrong Firebase configuration).

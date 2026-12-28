@@ -20,9 +20,18 @@ abstract interface class SessionRepository {
   Future<void> signOut();
   Future<void> createHouse(String name, {String city = 'Curitiba'});
 
-  /// Returns a code valid for 48 hours.
+  /// Returns a code valid for 48 hours and for one person. The previous one
+  /// stops working.
   Future<String> createInvite();
+  Future<void> cancelInvite();
   Future<void> joinHouse(String code);
+
+  /// Whoever created the house may remove anyone else; the open invite is
+  /// cancelled too, so that it is not a way back.
+  Future<void> removeMember(String uid);
+
+  /// Not possible for the last person: the house would be lost.
+  Future<void> leaveHouse();
 }
 
 /// Data of one house. Writes are optimistic: they return void, apply locally

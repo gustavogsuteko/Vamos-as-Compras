@@ -87,13 +87,28 @@ Sem nenhum valor, o app entra no modo local. Com valores pela metade, ele avisa 
 3. Adicione um item em um celular e veja aparecer no outro.
 4. Ligue o modo avião em um deles, marque itens e desligue. As marcações devem chegar ao outro.
 
-Quem receber o código dentro das 48 horas consegue entrar na casa. Mande só para a família.
+O código serve para uma pessoa, por 48 horas. Quem o receber consegue entrar na casa, então mande só para a família. Dá para cancelar o convite na aba Casa; gerar outro também cancela o anterior. Ali mesmo, quem criou a casa remove pessoas, e os demais podem sair.
+
+## 9. Fechar a porta para estranhos
+Depois que todos da casa tiverem conta, abra **Authentication > Configurações > Ações do usuário**:
+1. Desmarque **Ativar criação (inscrição)**. Ninguém de fora cria conta nem gasta a cota gratuita. Para incluir alguém no futuro, ligue de novo por alguns minutos.
+2. Deixe marcada a **Proteção contra enumeração de e-mails**, que impede descobrir quem tem conta.
+
+## 10. Site para usar no computador ou no iPhone
+O site é o mesmo app, com a mesma conta e os mesmos dados. Só a leitura do cupom por foto fica de fora. A publicação é automática e gratuita, pelo GitHub Pages:
+
+1. No Firebase, registre o app **Web** (passo 5). Não marque "Firebase Hosting".
+2. No GitHub, abra o repositório em **Settings > Secrets and variables > Actions > Variables** e crie `FIREBASE_WEB_API_KEY`, `FIREBASE_APP_ID_WEB`, `FIREBASE_PROJECT_ID` e `FIREBASE_MESSAGING_SENDER_ID`, com os valores do app Web.
+3. Em **Settings > Pages > Source**, escolha **GitHub Actions**.
+4. Em **Actions > Site > Run workflow**, publique. Depois disso, cada mudança na `main` publica sozinha.
+
+O endereço aparece em **Settings > Pages**. Qualquer pessoa que o conheça vê a tela de login, mas só quem é da casa vê os dados. No iPhone, abra no Safari, toque em **Compartilhar > Adicionar à Tela de Início** e entre com a conta por esse ícone: assim o Safari não apaga os dados guardados quando o site fica dias sem uso.
 
 ## Bom saber
 - **Sem internet:** as alterações ficam guardadas no aparelho e seguem quando a conexão voltar. Não desinstale o app nem limpe os dados dele enquanto houver aviso de sincronização pendente.
 - **Dados do modo local não sobem sozinhos** quando você liga o Firebase.
 - **Limites gratuitos:** há uma cota diária de leituras e gravações. Acompanhe em **Firestore Database > Uso**.
-- **Site (opcional):** `flutter build web` com os mesmos valores e depois `npx firebase-tools deploy --only hosting --project ID-DO-SEU-PROJETO`.
+- **Site no Firebase Hosting**, em vez do GitHub Pages: `flutter build web` com os mesmos valores e depois `npx firebase-tools deploy --only hosting --project ID-DO-SEU-PROJETO`.
 
 ## Para quem programa: testar sem projeto real
 Requer Node.js 22+ e Java 21+.

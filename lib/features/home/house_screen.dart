@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/models.dart';
 import '../../data/providers.dart';
 import '../../widgets/widgets.dart';
 import '../auth/auth_gate.dart';
@@ -49,6 +50,9 @@ class HouseScreen extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     final members = house?.members ?? const <String, String>{};
     final alone = members.length < 2;
+    final invite = house != null && house.hasOpenInvite(DateTime.now())
+        ? house.inviteCode
+        : null;
 
     Widget title(String t) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
@@ -88,6 +92,45 @@ class HouseScreen extends ConsumerWidget {
                   ),
                 ),
                 title: Text(m.key == me ? '${m.value} (você)' : m.value),
+                subtitle: !alone && m.key == house?.ownerId
+                    ? const Text('Cuida da casa')
+                    : null,
+                trailing: me == house?.ownerId && m.key != me
+                    ? IconButton(
+                        tooltip: 'Remover ${m.value}',
+                        icon: const Icon(Icons.person_remove_outlined),
+                        onPressed: () => _confirmOnline(
+                          context,
+                          title: 'Remover ${m.value}?',
+                          message:
+                              '${m.value} deixa de ver e mudar a lista, a '
+                              'despensa e as compras desta casa. O que já '
+                              'registrou continua aqui.',
+                          action: 'Remover',
+                          run: () => ref
+                              .read(sessionRepositoryProvider)
+                              .removeMember(m.key),
+                        ),
+                      )
+                    : null,
+              ),
+            if (invite != null)
+              ListTile(
+                leading: const CircleAvatar(
+                  child: Icon(Icons.mail_outline_rounded),
+                ),
+                title: Text('Convite aberto: $invite'),
+                subtitle: Text('Vale até ${_until(house!)}'),
+                trailing: TextButton(
+                  onPressed: () => _confirmOnline(
+                    context,
+                    title: 'Cancelar o convite?',
+                    message: 'O código $invite deixa de funcionar.',
+                    action: 'Cancelar convite',
+                    run: ref.read(sessionRepositoryProvider).cancelInvite,
+                  ),
+                  child: const Text('Cancelar'),
+                ),
               ),
             if (alone)
               Padding(
@@ -148,6 +191,20 @@ class HouseScreen extends ConsumerWidget {
           ),
           if (!local) ...[
             title('Conta'),
+            if (!alone)
+              ListTile(
+                leading: const Icon(Icons.door_front_door_outlined),
+                title: const Text('Sair desta casa'),
+                onTap: () => _confirmOnline(
+                  context,
+                  title: 'Sair desta casa?',
+                  message:
+                      'Você deixa de ver a lista, a despensa e as compras. '
+                      'Para voltar, vai precisar de um convite novo.',
+                  action: 'Sair da casa',
+                  run: ref.read(sessionRepositoryProvider).leaveHouse,
+                ),
+              ),
             ListTile(
               leading: const Icon(Icons.logout_rounded),
               title: const Text('Sair da conta'),
@@ -158,6 +215,61 @@ class HouseScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+String _until(House house) {
+  final at = house.inviteUntil!;
+  String two(int n) => '$n'.padLeft(2, '0');
+  return '${two(at.day)}/${two(at.month)} às ${two(at.hour)}:${two(at.minute)}';
+}
+
+Future<void> _confirmOnline(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String action,
+  required Future<void> Function() run,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _OnlineDialog(title, message, action, run),
+);
+
+/// Stays open until the server answers, so that a refusal is not missed.
+class _OnlineDialog extends StatefulWidget {
+  const _OnlineDialog(this.title, this.message, this.action, this.onConfirm);
+  final String title, message, action;
+  final Future<void> Function() onConfirm;
+
+  @override
+  State<_OnlineDialog> createState() => _OnlineDialogState();
+}
+
+class _OnlineDialogState extends State<_OnlineDialog> with OnlineAction {
+  Future<void> _confirm() async {
+    final navigator = Navigator.of(context);
+    if (await run(widget.onConfirm) && mounted) navigator.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [Text(widget.message), failureText(context)],
+    ),
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.of(context).pop(),
+        child: const Text('Voltar'),
+      ),
+      TextButton(
+        onPressed: busy ? null : _confirm,
+        child: Text(busy ? 'Aguarde…' : widget.action),
+      ),
+    ],
+  );
 }
 
 class _InviteSheet extends ConsumerStatefulWidget {
@@ -201,7 +313,8 @@ class _InviteSheetState extends ConsumerState<_InviteSheet> with OnlineAction {
       children: [
         Text(
           'Quem tiver o código entra na casa e pode ver e mudar tudo. Ele vale '
-          'por 48 horas.',
+          'por 48 horas e serve para uma pessoa. Gerar outro cancela o '
+          'anterior.',
           style: text.bodyLarge,
         ),
         failureText(context),
