@@ -1,0 +1,66 @@
+name: Site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Montar o site
+    # Optional: without the web app's values there is nothing to publish.
+    # They are visible to anyone who opens the site; none is a password.
+    if: vars.FIREBASE_WEB_ENV != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: 3.50.4
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter test
+      - name: Compilar
+        env:
+          VALUES: ${{ vars.FIREBASE_WEB_ENV }}
+          REPOSITORY: ${{ github.event.repository.name }}
+        run: |
+          if ! printf '%s' "$VALUES" | jq -e '{FIREBASE_API_KEY, FIREBASE_PROJECT_ID,
+              FIREBASE_MESSAGING_SENDER_ID, FIREBASE_APP_ID_WEB}
+              | select(all(.[]; type == "string" and . != ""))' \
+              > "$RUNNER_TEMP/firebase.json"; then
+            echo "::error::A variável FIREBASE_WEB_ENV está incompleta. Veja docs/04-firebase.md, passo 10."
+            exit 1
+          fi
+          flutter build web --release --no-web-resources-cdn \
+            --base-href "/$REPOSITORY/" \
+            --dart-define-from-file="$RUNNER_TEMP/firebase.json"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/web
+
+  deploy:
+    name: Publicar
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

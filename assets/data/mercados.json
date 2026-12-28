@@ -1,0 +1,11 @@
+[
+  {"id": "condor", "nome": "Condor", "site": "https://www.condor.com.br", "tipo": "supermercado", "cidade": "Curitiba"},
+  {"id": "super-muffato", "nome": "Super Muffato", "site": "https://www.supermuffato.com.br", "tipo": "supermercado", "cidade": "Curitiba"},
+  {"id": "festval", "nome": "Festval", "site": "https://www.festval.com", "tipo": "supermercado", "cidade": "Curitiba"},
+  {"id": "angeloni", "nome": "Angeloni", "site": "https://super.angeloni.com.br", "tipo": "supermercado", "cidade": "Curitiba"},
+  {"id": "jacomar", "nome": "Jacomar", "site": "https://www.jacomar.com.br", "tipo": "supermercado", "cidade": "Curitiba"},
+  {"id": "carrefour", "nome": "Carrefour", "site": "https://mercado.carrefour.com.br", "tipo": "supermercado", "cidade": "Curitiba"},
+  {"id": "atacadao", "nome": "Atacadão", "site": "https://www.atacadao.com.br", "tipo": "atacarejo", "cidade": "Curitiba"},
+  {"id": "assai", "nome": "Assaí Atacadista", "site": "https://www.assai.com.br", "tipo": "atacarejo", "cidade": "Curitiba"},
+  {"id": "max-atacadista", "nome": "Max Atacadista", "site": "https://www.maxatacadista.com.br", "tipo": "atacarejo", "cidade": "Curitiba"}
+]

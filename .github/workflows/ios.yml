@@ -1,0 +1,64 @@
+name: iOS
+
+# macOS minutes are expensive: runs by hand, or when a pull request touches
+# what can break the iOS build.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ios/**
+      - pubspec.*
+      - integration_test/**
+      - .github/workflows/ios.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilar sem assinatura
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: 3.50.4
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+
+      - name: Valores do Firebase
+        env:
+          FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY || secrets.FIREBASE_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID || secrets.FIREBASE_MESSAGING_SENDER_ID }}
+          FIREBASE_APP_ID_IOS: ${{ vars.FIREBASE_APP_ID_IOS || secrets.FIREBASE_APP_ID_IOS }}
+        run: jq -n 'env | with_entries(select(.key | startswith("FIREBASE_")))' > firebase.env.json
+
+      - run: flutter build ios --release --no-codesign --dart-define-from-file=firebase.env.json
+
+      # A missing model builds fine and only fails when someone reads a receipt.
+      - name: Conferir modelo de OCR
+        run: test -n "$(ls -A build/ios/iphoneos/Runner.app/LatinOCRResources.bundle)"
+
+      # Local mode, no camera. Newest iPhone of the newest iOS installed.
+      - name: Jornada no simulador de iPhone
+        run: |
+          udid=$(xcrun simctl list devices available --json | jq -r '
+            [ .devices | to_entries[]
+              | select(.key | contains(".iOS-"))
+              | (.key | split(".iOS-")[1] | split("-") | map(tonumber)) as $ios
+              | .value[] | select(.name | startswith("iPhone"))
+              | { ios: $ios, udid } ]
+            | sort_by(.ios) | last | .udid // empty')
+          test -n "$udid" || { echo '::error::Nenhum simulador de iPhone disponível.'; exit 1; }
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          flutter test integration_test/app_test.dart -d "$udid" --reporter expanded
