@@ -7,6 +7,7 @@ import '../../core/models.dart';
 import '../../data/providers.dart';
 import '../../widgets/widgets.dart';
 import '../home/prefs.dart';
+import '../home/tab_messenger.dart';
 import '../receipt/receipt_flow_screen.dart';
 import 'item_sheet.dart';
 import 'list_logic.dart';
@@ -88,13 +89,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       ref.read(prefsProvider.notifier).change(market: market);
     }
     HapticFeedback.mediumImpact();
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = ref.read(tabMessengerProvider);
     Navigator.of(context).popUntil((r) => r.isFirst);
-    messenger
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('Compra guardada. Veja no Histórico.')),
-      );
+    messenger.show('Compra guardada. Veja no Histórico.');
   }
 
   void _receipt() => Navigator.of(context).pushReplacement(

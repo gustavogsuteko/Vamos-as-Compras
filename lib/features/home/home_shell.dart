@@ -7,6 +7,7 @@ import '../list/list_logic.dart';
 import '../list/list_screen.dart';
 import '../pantry/pantry.dart';
 import 'house_screen.dart';
+import 'tab_messenger.dart';
 
 /// The four tabs. Each keeps its scroll position and typed text.
 class HomeShell extends ConsumerStatefulWidget {
@@ -33,12 +34,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     for (final _ in _tabs) GlobalKey<ScaffoldMessengerState>(),
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    ref.read(tabMessengerProvider).attach(_messengers[_index]);
+  }
+
   void _open(int i) {
     if (i != _index) {
       _messengers[_index].currentState?.removeCurrentSnackBar();
       ScaffoldMessenger.of(context).removeCurrentSnackBar();
     }
     FocusManager.instance.primaryFocus?.unfocus();
+    ref.read(tabMessengerProvider).attach(_messengers[i]);
     setState(() {
       _index = i;
       _visited.add(i);

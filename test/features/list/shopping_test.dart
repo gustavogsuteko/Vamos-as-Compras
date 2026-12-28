@@ -100,6 +100,11 @@ void main() {
     expect(store.pantry[pantryIdFor('b')]!.name, 'Vela');
     expect(store.pantry[pantryIdFor('b')]!.qty, 1);
     expect(find.text('Compra guardada. Veja no Histórico.'), findsOneWidget);
+    expect(
+      t.getBottomLeft(find.byType(SnackBar)).dy,
+      lessThan(t.getTopLeft(key('quick-add-field')).dy),
+      reason: 'the message must not cover the add bar',
+    );
     await finish(t);
 
     await t.tap(find.text('Histórico'));

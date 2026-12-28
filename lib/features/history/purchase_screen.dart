@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../data/providers.dart';
+import '../home/tab_messenger.dart';
 import '../list/list_logic.dart' show itemsLabel;
 import 'history_logic.dart';
 import 'history_screen.dart' show totalLabel;
@@ -42,9 +43,9 @@ class PurchaseScreen extends ConsumerWidget {
     );
     if (confirmed != true || !context.mounted) return;
     ref.read(houseRepositoryProvider).voidPurchase(purchase);
-    final messenger = ScaffoldMessenger.of(context);
+    final messenger = ref.read(tabMessengerProvider);
     Navigator.of(context).pop();
-    messenger.showSnackBar(const SnackBar(content: Text('Compra excluída.')));
+    messenger.show('Compra excluída.');
   }
 
   @override
