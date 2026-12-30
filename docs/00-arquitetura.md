@@ -17,7 +17,7 @@ Flutter + Riverpod (sem geração de código) + Firebase (Auth por e-mail/senha,
 - `users/{uid}`: name, houseId
 - `invites/{code}`: houseId, createdBy, expiresAt
 - `houses/{houseId}`: name, city, memberIds[], members{uid: name}, joinCode (código usado na última entrada), inviteCode e inviteUntil (o convite aberto, um por vez, gasto por quem entra). O primeiro de `memberIds` cuida da casa: só essa pessoa remove outras. Quem sai ou é removido leva junto o convite aberto
-- `houses/{houseId}/pantry/{id}`: PantryItem
+- `houses/{houseId}/pantry/{id}`: PantryItem. `preferredBrand` é a marca que a casa prefere; `brand`, a que tem em casa (mais de uma separadas por vírgula). Marcar um item da lista sem trocar a marca conta como ter pego a preferida (`lib/core/brands.dart`)
 - `houses/{houseId}/movements/{id}`: Movement
 - `houses/{houseId}/list/{id}`: ListItem
 - `houses/{houseId}/purchases/{id}`: Purchase (itens embutidos), com `byUid` conferido pelas regras. O nome mostrado vem de `members[byUid]`; `byName` só vale para quem já saiu

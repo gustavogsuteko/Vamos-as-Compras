@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brands.dart';
 import '../../core/format.dart';
 import '../../core/planner.dart';
 import '../../data/providers.dart';
@@ -277,12 +278,14 @@ class PantryRow extends ConsumerWidget {
                 status: stockStatus(i, null),
                 emoji: i.emoji,
                 imageUrl: i.imageUrl,
+                brand: i.qty > 0 ? i.brand : null,
               );
       }),
     );
     if (shown == null) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
+    final brands = brandsOf(shown.brand);
     final status = shown.status == StockStatus.ok && endsSoon
         ? StockStatus.low
         : shown.status;
@@ -317,6 +320,12 @@ class PantryRow extends ConsumerWidget {
             ],
           ),
         ),
+        if (brands.length == 1) Text('Marca: ${brands.single}'),
+        if (brands.length > 1)
+          Text(
+            '${brands.length} marcas: ${brands.join(' e ')}',
+            style: TextStyle(color: theme.extension<AppColors>()!.warning),
+          ),
         if (shown.target > 0)
           Padding(
             padding: const EdgeInsets.only(top: 4),

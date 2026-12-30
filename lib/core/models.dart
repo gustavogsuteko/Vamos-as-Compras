@@ -60,6 +60,8 @@ class PantryItem {
     this.emoji,
     this.imageUrl,
     this.imageCredit,
+    this.brand,
+    this.preferredBrand,
   });
 
   final String id, name, category, unit;
@@ -74,6 +76,13 @@ class PantryItem {
   final double targetQty;
   final String? emoji, imageUrl, imageCredit;
 
+  /// What is at home now. More than one brand is separated by commas; see
+  /// [brandsOf]. Null = not informed.
+  final String? brand;
+
+  /// What the house likes to buy.
+  final String? preferredBrand;
+
   bool get isLow => qty <= minQty;
 
   PantryItem copyWith({
@@ -86,6 +95,7 @@ class PantryItem {
     String? emoji,
     String? imageUrl,
     String? imageCredit,
+    String? Function()? brand,
   }) =>
       PantryItem(
         id: id,
@@ -98,6 +108,8 @@ class PantryItem {
         emoji: emoji ?? this.emoji,
         imageUrl: imageUrl ?? this.imageUrl,
         imageCredit: imageCredit ?? this.imageCredit,
+        brand: brand != null ? brand() : this.brand,
+        preferredBrand: preferredBrand,
       );
 
   Map<String, Object?> toMap() => {
@@ -110,6 +122,8 @@ class PantryItem {
         'emoji': emoji,
         'imageUrl': imageUrl,
         'imageCredit': imageCredit,
+        if (brand != null) 'brand': brand,
+        if (preferredBrand != null) 'preferredBrand': preferredBrand,
       };
 
   factory PantryItem.fromMap(String id, Map<String, Object?> m) => PantryItem(
@@ -123,6 +137,8 @@ class PantryItem {
         emoji: _text(m['emoji']),
         imageUrl: _photo(m['imageUrl']),
         imageCredit: _text(m['imageCredit'], 1000),
+        brand: _text(m['brand']),
+        preferredBrand: _text(m['preferredBrand']),
       );
 }
 
@@ -185,6 +201,7 @@ class ListItem {
     this.checked = false,
     this.checkedByName,
     this.paidCents,
+    this.brand,
   });
 
   final String id, name, category, unit, addedByName;
@@ -199,6 +216,10 @@ class ListItem {
   final int? paidCents;
   final DateTime createdAt;
 
+  /// Brand to buy or in the cart. Null = the preferred one of the pantry item;
+  /// empty = whichever, chosen by the person.
+  final String? brand;
+
   /// Nullable fields take a closure so they can be cleared: `paidCents: () => null`.
   ListItem copyWith({
     String? name,
@@ -209,6 +230,7 @@ class ListItem {
     String? Function()? checkedByName,
     int? Function()? paidCents,
     String? Function()? pantryItemId,
+    String? brand,
   }) =>
       ListItem(
         id: id,
@@ -216,6 +238,7 @@ class ListItem {
         addedByName: addedByName,
         emoji: emoji,
         imageUrl: imageUrl,
+        brand: brand ?? this.brand,
         name: name ?? this.name,
         category: category ?? this.category,
         unit: unit ?? this.unit,
@@ -239,6 +262,7 @@ class ListItem {
         'checked': checked,
         'checkedByName': checkedByName,
         'paidCents': paidCents,
+        if (brand != null) 'brand': brand,
         'createdAt': createdAt.millisecondsSinceEpoch,
       };
 
@@ -255,6 +279,7 @@ class ListItem {
         checked: m['checked'] == true,
         checkedByName: _text(m['checkedByName']),
         paidCents: _cents(m['paidCents']),
+        brand: _text(m['brand']),
         createdAt: _date(m['createdAt']),
       );
 }
@@ -267,6 +292,7 @@ class PurchaseItem {
     this.category = 'outros',
     this.totalCents,
     this.pantryItemId,
+    this.brand,
   });
 
   final String name, unit, category;
@@ -274,7 +300,7 @@ class PurchaseItem {
 
   /// Total of the line. Null = not informed, and must stay out of averages.
   final int? totalCents;
-  final String? pantryItemId;
+  final String? pantryItemId, brand;
 
   int? get unitCents {
     if (totalCents == null || qty <= 0) return null;
@@ -289,6 +315,7 @@ class PurchaseItem {
         'category': category,
         'totalCents': totalCents,
         'pantryItemId': pantryItemId,
+        if (brand != null) 'brand': brand,
       };
 
   factory PurchaseItem.fromMap(Map<String, Object?> m) => PurchaseItem(
@@ -298,6 +325,7 @@ class PurchaseItem {
         category: _text(m['category']) ?? 'outros',
         totalCents: _cents(m['totalCents']),
         pantryItemId: _id(m['pantryItemId']),
+        brand: _text(m['brand']),
       );
 }
 

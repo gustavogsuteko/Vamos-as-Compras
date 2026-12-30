@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/brands.dart';
 import '../../core/models.dart';
 import '../../core/repositories.dart';
 import '../shared.dart';
@@ -312,7 +313,12 @@ class FirebaseHouseRepository implements HouseRepository {
     _send(() =>
         isNew
         ? doc.set(withinLimits(item.toMap()))
-        : _update(doc, _details(item)));
+        : _update(doc, {
+            // Absent from the map when empty, so clearing must be explicit.
+            'brand': FieldValue.delete(),
+            'preferredBrand': FieldValue.delete(),
+            ..._details(item),
+          }));
   }
 
   @override
@@ -466,6 +472,14 @@ class FirebaseHouseRepository implements HouseRepository {
       final line = entry?.line;
       final qty = (item?.qty ?? 0) + (entry?.qty ?? 0);
       final known = _lastPantry[id];
+      final before = item ?? known;
+      final brand = qty <= 0
+          ? null
+          : brandAfterBuying(
+              atHome: before?.brand,
+              qtyBefore: before?.qty ?? 0,
+              bought: boughtBrand(purchase, id),
+            );
       batch.set(
         _pantry.doc(id),
         {
@@ -480,6 +494,8 @@ class FirebaseHouseRepository implements HouseRepository {
                     'category': line.category,
                   }),
           'qty': FieldValue.increment(qty),
+          if (brand != null && brand != before?.brand)
+            'brand': clip(brand, 200),
           if (qty > 0) _revived: true,
         },
         SetOptions(merge: true),

@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brands.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../core/planner.dart';
+import '../../data/providers.dart';
 import '../../widgets/widgets.dart';
 import 'item_form.dart';
 import 'movements_screen.dart';
@@ -204,11 +206,14 @@ class _PantryItemSheetState extends ConsumerState<PantryItemSheet> {
                     'Mínimo ${formatQty(item.minQty)} · '
                     'Meta ${formatQty(item.targetQty, item.unit)}',
                   ),
+                  if (item.preferredBrand case final preferred?)
+                    Text('Marca preferida: $preferred'),
                 ],
               ),
             ),
           ],
         ),
+        if (item.qty > 0) _BrandsAtHome(item),
         // The photo's licence requires the credit to be visible.
         if (credit != null)
           Padding(
@@ -283,6 +288,54 @@ class _PantryItemSheetState extends ConsumerState<PantryItemSheet> {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _BrandsAtHome extends ConsumerWidget {
+  const _BrandsAtHome(this.item);
+  final PantryItem item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final brands = brandsOf(item.brand);
+    if (brands.isEmpty) return const SizedBox.shrink();
+    if (brands.length == 1) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text('Marca em casa: ${brands.single}'),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: [
+          Text(
+            'Há ${brands.length} marcas em casa: cuidado para não misturar. '
+            'Quando uma acabar, toque no X.',
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final b in brands)
+                InputChip(
+                  label: Text(b),
+                  deleteButtonTooltipMessage: 'Acabou $b',
+                  onDeleted: () =>
+                      ref.read(houseRepositoryProvider).savePantryItem(
+                        item.copyWith(
+                          brand: () =>
+                              joinBrands(brands.where((other) => other != b)),
+                        ),
+                        isNew: false,
+                      ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

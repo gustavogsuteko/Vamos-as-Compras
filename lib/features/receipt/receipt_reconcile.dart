@@ -3,6 +3,7 @@
 library;
 
 import '../../core/format.dart';
+import '../../core/brands.dart';
 import '../../core/models.dart';
 import 'receipt_draft.dart';
 import 'receipt_matcher.dart';
@@ -126,6 +127,7 @@ Reconciliation reconcile(Purchase marked, List<DraftItem> receipt) {
             unit: first.unit,
             category: first.category,
             pantryItemId: id,
+            brand: joinBrands([for (final l in lines) ...brandsOf(l.brand)]),
             qty: lines.fold(0.0, (s, l) => s + l.qty),
             totalCents: lines.any((l) => l.totalCents == null)
                 ? null

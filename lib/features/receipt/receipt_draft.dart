@@ -3,6 +3,7 @@
 library;
 
 import '../../core/format.dart';
+import '../../core/brands.dart';
 import '../../core/models.dart';
 import 'receipt_matcher.dart';
 import 'receipt_parser.dart';
@@ -232,6 +233,9 @@ ReceiptSave buildReceiptSave({
 
   for (final d in items) {
     final listed = listById[d.listItemId];
+    final ticked = d.boughtIndex == null
+        ? null
+        : replaces?.items.elementAtOrNull(d.boughtIndex!);
     PantryItem? target;
     if (d.link == PantryLink.existing) {
       target = pantryById[d.pantryItemId];
@@ -261,6 +265,13 @@ ReceiptSave buildReceiptSave({
       category: target?.category ?? listed?.category ?? 'outros',
       totalCents: d.paidCents,
       pantryItemId: stock == null ? null : target!.id,
+      brand: listed != null
+          ? brandToBuy(listed, target)
+          : ticked?.brand ??
+                brandIn('${d.name} ${d.rawText}', [
+                  ...brandsOf(target?.preferredBrand),
+                  ...brandsOf(target?.brand),
+                ]),
     ));
   }
 
@@ -271,6 +282,7 @@ ReceiptSave buildReceiptSave({
       unit: k.unit,
       category: k.category,
       pantryItemId: addToPantry ? k.pantryItemId : null,
+      brand: k.brand,
     ));
   }
 

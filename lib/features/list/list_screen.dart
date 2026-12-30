@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/brands.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../data/providers.dart';
@@ -32,7 +33,7 @@ class ListScreen extends ConsumerWidget {
     final box = context.findRenderObject() as RenderBox?;
     await SharePlus.instance.share(
       ShareParams(
-        text: listAsText(items),
+        text: listAsText(items, pantry: ref.read(pantryByIdProvider)),
         // Required on iPad, harmless elsewhere.
         sharePositionOrigin: box == null
             ? null
@@ -173,7 +174,12 @@ class _Tile extends ConsumerWidget {
     final me = ref.watch(currentUserProvider.select((u) => u.value?.name));
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final brand = brandNote(
+      item,
+      ref.watch(pantryByIdProvider.select((m) => m[item.pantryItemId])),
+    );
     final detail = [
+      if (brand.isNotEmpty) brand,
       if (item.addedByName.isNotEmpty && item.addedByName != me)
         item.addedByName,
       if (item.paidCents != null) formatCents(item.paidCents!),

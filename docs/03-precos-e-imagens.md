@@ -68,6 +68,7 @@ Contagem de lojas: ranking da Banda B (jun/2026). "Site confirmado" aqui signifi
 - Não encontrei documentação oficial de API. Projetos no GitHub usam o endpoint interno; um deles relata **dados fictícios para clientes genéricos** [N].
 - Um repositório transcreve cláusula do termo que veda robôs/spiders com volume inviável para uma pessoa [N]. **Ler antes de qualquer integração:** <https://menorpreco.notaparana.pr.gov.br/termo>
 - Caminho correto: pedido formal à SEFA-PR/Celepar. Não simular navegador para contornar o filtro.
+- Reavaliado em 30/12/2026: nada mudou. O termo continua sem ter sido lido (site fora do alcance do ambiente), e a integração segue de fora.
 
 ### Lojas
 - **Carrefour:** os termos vedam mineração de dados e spiders; **raspar violaria os termos** [B].
