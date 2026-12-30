@@ -1,6 +1,7 @@
 /// Small helpers shared by the local and the Firebase implementations.
 library;
 
+import '../core/brands.dart';
 import '../core/models.dart';
 import '../core/repositories.dart';
 
@@ -66,6 +67,12 @@ Map<String, StockChange> stockChanges(Purchase purchase, Purchase? replaces) {
   }..removeWhere((_, change) => change.qty == 0);
 }
 
+/// Brands of all the lines of one product.
+String? boughtBrand(Purchase purchase, String pantryItemId) => joinBrands([
+      for (final line in purchase.items)
+        if (line.pantryItemId == pantryItemId) ...brandsOf(line.brand),
+    ]);
+
 /// Taking stock back is a correction, not consumption.
 MovementType purchaseMovementType(double delta) =>
     delta < 0 ? MovementType.adjustment : MovementType.purchase;
@@ -109,6 +116,8 @@ const _maxLength = {
   'checkedByName': 80,
   'byName': 80,
   'emoji': 40,
+  'brand': 200,
+  'preferredBrand': 200,
   'imageCredit': 1000,
 };
 

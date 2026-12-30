@@ -110,6 +110,7 @@ class PurchaseScreen extends ConsumerWidget {
             title: Text(item.name),
             subtitle: Text(
               [
+                ?item.brand,
                 formatQty(item.qty, item.unit),
                 if (each != null && item.qty != 1)
                   '${formatCents(each)} por ${item.unit}',

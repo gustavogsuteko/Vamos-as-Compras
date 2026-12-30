@@ -244,6 +244,18 @@ test('dados que travariam os outros celulares são recusados', async () => {
   await assertSucceeds(put('movements', 'ok', movement('ana', { at: Date.now() + 24 * HOUR })));
 });
 
+test('marcas: na despensa, na cópia e na lista', async () => {
+  const ref = h(ana, 'pantry', 'arroz-m');
+  await assertSucceeds(setDoc(ref, pantry({ brand: 'Tio João, Camil', preferredBrand: 'Camil' })));
+  await assertSucceeds(updateDoc(ref, { brand: deleteField() }));
+  await assertSucceeds(setDoc(h(ana, 'pantry', 'nu'), { qty: 1, backup: { name: 'Arroz', brand: 'Camil', preferredBrand: 'Camil' } }));
+  await assertSucceeds(setDoc(h(ana, 'list', 'm'), listItem({ brand: '' })));
+  for (const bad of [{ brand: 5 }, { preferredBrand: 5 }, { brand: 'x'.repeat(201) }]) {
+    await assertFails(setDoc(h(ana, 'pantry', 'y'), pantry(bad)));
+  }
+  await assertFails(setDoc(h(ana, 'list', 'y'), listItem({ brand: 5 })));
+});
+
 test('membro não mexe na lista de moradores por fora, nem apaga a casa', async () => {
   await assertFails(updateDoc(h(ana), { memberIds: ['ana'] }));
   await assertFails(updateDoc(h(ana), { members: { ana: 'Ana' } }));

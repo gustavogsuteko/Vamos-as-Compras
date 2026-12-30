@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brands.dart';
 import '../../core/catalog.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
@@ -37,6 +38,8 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
   final _qty = TextEditingController();
   final _min = TextEditingController();
   final _target = TextEditingController();
+  final _brand = TextEditingController();
+  final _preferred = TextEditingController();
   final _nameFocus = FocusNode();
 
   String _category = 'outros';
@@ -66,6 +69,8 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
           ? item.category
           : 'outros';
       _unit = item.unit;
+      _brand.text = item.brand ?? '';
+      _preferred.text = item.preferredBrand ?? '';
       _min.text = _plain(item.minQty);
       _target.text = _plain(item.targetQty);
       _categoryChosen = _unitChosen = _limitsEdited = true;
@@ -87,7 +92,7 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
 
   @override
   void dispose() {
-    for (final c in [_name, _qty, _min, _target]) {
+    for (final c in [_name, _qty, _min, _target, _brand, _preferred]) {
       c.dispose();
     }
     _nameFocus.dispose();
@@ -203,6 +208,8 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
         emoji: _emojiFor(ref.read(catalogProvider).value),
         imageUrl: photo?.url,
         imageCredit: photo?.credit,
+        brand: joinBrands(brandsOf(_brand.text)),
+        preferredBrand: joinBrands(brandsOf(_preferred.text)),
       ),
       isNew: _isNew,
     );
@@ -219,6 +226,8 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
       _saved = _name.text.trim();
       _name.clear();
       _qty.text = '1';
+      _brand.clear();
+      _preferred.clear();
       _photo = null;
       _photoFor = null;
       _categoryChosen = _unitChosen = _limitsEdited = false;
@@ -240,6 +249,14 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
           if (limit) _limitsEdited = true;
         },
         decoration: InputDecoration(labelText: label),
+      );
+
+  Widget _brandField(TextEditingController c, String label, String hint) =>
+      TextField(
+        controller: c,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: TextInputAction.next,
+        decoration: InputDecoration(labelText: label, hintText: hint),
       );
 
   Widget _suggestions(Catalog? catalog) {
@@ -325,6 +342,10 @@ class _PantryItemFormState extends ConsumerState<PantryItemForm> {
             _categoryChosen = true;
           }),
         ),
+        const SizedBox(height: 12),
+        _brandField(_preferred, 'Marca preferida', 'Opcional'),
+        const SizedBox(height: 12),
+        _brandField(_brand, 'Marca que tem em casa', 'Mais de uma? Use vírgula'),
         const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,

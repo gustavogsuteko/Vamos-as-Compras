@@ -146,12 +146,15 @@ service cloud.firestore {
         function validLooks(data) {
           return optionalText(data.get('emoji', null), 40)
             && optionalText(data.get('imageUrl', null), 2000)
-            && optionalText(data.get('imageCredit', null), 1000);
+            && optionalText(data.get('imageCredit', null), 1000)
+            && optionalText(data.get('brand', null), 200)
+            && optionalText(data.get('preferredBrand', null), 200);
         }
         function validBackup(data) {
           return data is map
             && data.keys().hasOnly(['name', 'category', 'unit', 'qty', 'minQty',
-                 'targetQty', 'emoji', 'imageUrl', 'imageCredit'])
+                 'targetQty', 'emoji', 'imageUrl', 'imageCredit',
+                 'brand', 'preferredBrand'])
             && filled(data.name, 200)
             && optionalText(data.get('unit', null), 20)
             && optionalText(data.get('category', null), 60)
@@ -163,7 +166,7 @@ service cloud.firestore {
         function validPantry(data) {
           return data.keys().hasOnly(['name', 'category', 'unit', 'qty',
                  'minQty', 'targetQty', 'emoji', 'imageUrl', 'imageCredit',
-                 'backup', 'revived'])
+                 'brand', 'preferredBrand', 'backup', 'revived'])
             && id.size() <= 200
             && quantity(data.qty)
             && data.get('revived', true) == true
@@ -184,8 +187,9 @@ service cloud.firestore {
         function validListItem(data) {
           return data.keys().hasOnly(['name', 'category', 'unit', 'qty',
                  'emoji', 'imageUrl', 'pantryItemId', 'addedByName', 'checked',
-                 'checkedByName', 'paidCents', 'createdAt', 'closedBy',
-                 'closedAt'])
+                 'checkedByName', 'paidCents', 'createdAt', 'brand',
+                 'closedBy', 'closedAt'])
+            && optionalText(data.get('brand', null), 200)
             && id.size() <= 200
             && filled(data.name, 200)
             && quantity(data.qty)

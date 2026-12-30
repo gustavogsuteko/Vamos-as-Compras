@@ -1,11 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brands.dart';
 import '../../core/catalog.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../data/providers.dart';
 import '../../widgets/widgets.dart';
+import '../pantry/pantry_logic.dart';
 import 'list_logic.dart';
 import 'product_index.dart';
 import 'quick_add_parser.dart';
@@ -59,12 +61,24 @@ Future<void> showItemSheet(
   final item = ref.read(itemsByIdProvider)[id];
   if (item == null) return;
   var name = item.name;
+  final pantry = ref.read(pantryByIdProvider)[item.pantryItemId];
+  final knownBrand = brandToBuy(item, pantry) ?? '';
+  var brand = knownBrand;
   final action = await showAppSheet<_SheetAction>(
     context,
     title: item.name,
-    builder: (_) => _ItemSheet(item, onName: (v) => name = v.trim()),
+    builder: (_) => _ItemSheet(
+      item,
+      brand: knownBrand,
+      preferredBrand: pantry?.preferredBrand,
+      onName: (v) => name = v.trim(),
+      onBrand: (v) => brand = v.trim(),
+    ),
   );
   if (!context.mounted) return;
+  if (brand != knownBrand) {
+    editItem(ref, id, (now) => now.copyWith(brand: brand));
+  }
   if (name.isNotEmpty && name != item.name) {
     final link = ref
         .read(productIndexProvider)
@@ -92,11 +106,19 @@ Future<void> showItemSheet(
 }
 
 class _ItemSheet extends ConsumerStatefulWidget {
-  const _ItemSheet(this.initial, {required this.onName});
+  const _ItemSheet(
+    this.initial, {
+    required this.brand,
+    required this.preferredBrand,
+    required this.onName,
+    required this.onBrand,
+  });
   final ListItem initial;
+  final String brand;
+  final String? preferredBrand;
 
   /// Saved by the caller when the sheet closes, whichever way it closes.
-  final ValueChanged<String> onName;
+  final ValueChanged<String> onName, onBrand;
 
   @override
   ConsumerState<_ItemSheet> createState() => _ItemSheetState();
@@ -150,6 +172,21 @@ class _ItemSheetState extends ConsumerState<_ItemSheet> {
           textCapitalization: TextCapitalization.sentences,
           textInputAction: TextInputAction.done,
           onChanged: widget.onName,
+        ),
+        TextFormField(
+          key: const Key('item-brand'),
+          initialValue: widget.brand,
+          decoration: InputDecoration(
+            labelText: 'Marca',
+            helperText: widget.preferredBrand == null
+                ? null
+                : 'Preferida: ${widget.preferredBrand}. Pegou outra? Troque '
+                      'aqui.',
+            helperMaxLines: 2,
+          ),
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.done,
+          onChanged: widget.onBrand,
         ),
         Center(
           child: QtyStepper(

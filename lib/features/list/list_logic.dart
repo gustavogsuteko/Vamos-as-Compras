@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/brands.dart';
 import '../../core/catalog.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
@@ -202,6 +203,7 @@ class Closing {
           category: i.category,
           totalCents: i.paidCents,
           pantryItemId: link,
+          brand: brandToBuy(i, p),
         ),
       );
     }
@@ -248,7 +250,10 @@ final marketsProvider = FutureProvider<List<String>>((ref) async {
   return [for (final m in jsonDecode(json) as List) m['nome'] as String];
 });
 
-String listAsText(List<ListItem> items) {
+String listAsText(
+  List<ListItem> items, {
+  Map<String, PantryItem> pantry = const {},
+}) {
   final layout = ListLayout.of(items.where((i) => !i.checked).toList());
   final byId = {for (final i in items) i.id: i};
   final out = StringBuffer('Lista de compras');
@@ -258,7 +263,11 @@ String listAsText(List<ListItem> items) {
         out.write('\n\n${categories[category]}');
       case ItemRow(:final id):
         final i = byId[id]!;
-        out.write('\n- ${i.name}: ${formatQty(i.qty, i.unit)}');
+        final brand = brandToBuy(i, pantry[i.pantryItemId]);
+        out.write(
+          '\n- ${i.name}${brand == null ? '' : ' ($brand)'}: '
+          '${formatQty(i.qty, i.unit)}',
+        );
     }
   }
   return out.toString();

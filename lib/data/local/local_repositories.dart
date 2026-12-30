@@ -1,5 +1,6 @@
 import 'package:uuid/uuid.dart';
 
+import '../../core/brands.dart';
 import '../../core/models.dart';
 import '../../core/repositories.dart';
 import '../backend.dart';
@@ -229,7 +230,16 @@ class LocalHouseRepository implements HouseRepository {
                 unit: line.unit,
                 category: line.category,
               );
-          _store.pantry[id] = item.copyWith(qty: roundQty(item.qty + qty));
+          _store.pantry[id] = item.copyWith(
+            qty: roundQty(item.qty + qty),
+            brand: qty <= 0
+                ? null
+                : () => brandAfterBuying(
+                      atHome: item.brand,
+                      qtyBefore: item.qty,
+                      bought: boughtBrand(purchase, id),
+                    ),
+          );
         }
         _record(purchaseMovementId(purchase.id, id), id,
             known?.name ?? line.name, qty, purchaseMovementType(qty),

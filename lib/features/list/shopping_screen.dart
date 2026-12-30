@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/brands.dart';
 import '../../core/format.dart';
 import '../../data/providers.dart';
 import '../../widgets/widgets.dart';
 import '../home/prefs.dart';
 import 'checkout_screen.dart';
+import '../pantry/pantry_logic.dart';
 import 'item_list_view.dart';
 import 'item_sheet.dart';
 import 'list_logic.dart';
@@ -195,7 +197,12 @@ class _ShoppingTile extends ConsumerWidget {
     final qty = formatQty(item.qty, item.unit);
     final paid = item.paidCents;
     final by = item.checked ? item.checkedByName ?? '' : '';
+    final brand = brandNote(
+      item,
+      ref.watch(pantryByIdProvider.select((m) => m[item.pantryItemId])),
+    );
     final detail = [
+      if (brand.isNotEmpty) brand,
       if (paid != null && item.qty > 0 && item.qty != 1)
         '${formatCents((paid / item.qty).round())} por ${item.unit}',
       if (by.isNotEmpty) by,
@@ -205,6 +212,7 @@ class _ShoppingTile extends ConsumerWidget {
       label: [
         item.name,
         qty,
+        if (brand.isNotEmpty) brand,
         item.checked ? 'no carrinho' : 'a comprar',
         if (by.isNotEmpty) 'marcado por $by',
       ].join(', '),
